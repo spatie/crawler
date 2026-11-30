@@ -77,11 +77,13 @@ class Crawler
 
     protected ?\Closure $shouldStopCallback = null;
 
-    /** @var array<int, callable|int> */
-    protected array $previousSignalHandlers = [];
-
-    /** @var array<int, mixed> */
-    protected array $receivedSignals = [];
+    /**
+     * @var array<int, array{
+     *     previousHandlers: array<int, callable|int>,
+     *     receivedSignals: array<int, mixed>
+     * }>
+     */
+    protected array $signalHandlerStack = [];
 
     protected int $crawledUrlCount = 0;
 
@@ -299,23 +301,23 @@ class Crawler
 
         try {
             $this->startCrawlingQueue($client);
+
+            $finishReason = match (true) {
+                $this->shouldStop => FinishReason::Interrupted,
+                $this->reachedCrawlLimits() => FinishReason::CrawlLimitReached,
+                $this->reachedTimeLimits() => FinishReason::TimeLimitReached,
+                default => FinishReason::Completed,
+            };
+
+            $this->crawlObservers->finishedCrawling($finishReason, $this->getCrawlProgress());
+
+            $this->executionTime += time() - $this->startedAt;
+            $this->startedAt = null;
+
+            return $finishReason;
         } finally {
             $this->unregisterSignalHandlers();
         }
-
-        $finishReason = match (true) {
-            $this->shouldStop => FinishReason::Interrupted,
-            $this->reachedCrawlLimits() => FinishReason::CrawlLimitReached,
-            $this->reachedTimeLimits() => FinishReason::TimeLimitReached,
-            default => FinishReason::Completed,
-        };
-
-        $this->crawlObservers->finishedCrawling($finishReason, $this->getCrawlProgress());
-
-        $this->executionTime += time() - $this->startedAt;
-        $this->startedAt = null;
-
-        return $finishReason;
     }
 
     /** @return array<CrawledUrl> */
@@ -575,8 +577,8 @@ class Crawler
 
         pcntl_async_signals(true);
 
-        $this->previousSignalHandlers = [];
-        $this->receivedSignals = [];
+        $previousSignalHandlers = [];
+        $receivedSignals = [];
 
         foreach ([SIGINT, SIGTERM] as $signal) {
             $previousHandler = pcntl_signal_get_handler($signal);
@@ -585,13 +587,18 @@ class Crawler
                 continue;
             }
 
-            $this->previousSignalHandlers[$signal] = $previousHandler;
+            $previousSignalHandlers[$signal] = $previousHandler;
 
-            pcntl_signal($signal, function (int $signal, mixed $signalInfo = null) {
+            pcntl_signal($signal, function (int $signal, mixed $signalInfo = null) use (&$receivedSignals) {
                 $this->shouldStop = true;
-                $this->receivedSignals[$signal] = $signalInfo;
+                $receivedSignals[$signal] = $signalInfo;
             });
         }
+
+        $this->signalHandlerStack[] = [
+            'previousHandlers' => $previousSignalHandlers,
+            'receivedSignals' => &$receivedSignals,
+        ];
     }
 
     protected function unregisterSignalHandlers(): void
@@ -600,12 +607,14 @@ class Crawler
             return;
         }
 
-        foreach ($this->previousSignalHandlers as $signal => $previousHandler) {
+        $signalHandlers = array_pop($this->signalHandlerStack);
+
+        foreach ($signalHandlers['previousHandlers'] as $signal => $previousHandler) {
             pcntl_signal($signal, $previousHandler);
         }
 
-        foreach ($this->receivedSignals as $signal => $signalInfo) {
-            $previousHandler = $this->previousSignalHandlers[$signal];
+        foreach ($signalHandlers['receivedSignals'] as $signal => $signalInfo) {
+            $previousHandler = $signalHandlers['previousHandlers'][$signal];
 
             if (is_callable($previousHandler)) {
                 $previousHandler($signal, $signalInfo);
