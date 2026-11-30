@@ -2,6 +2,15 @@
 
 All notable changes to `spatie/crawler` will be documented in this file.
 
+## 9.4.4 - 2026-11-30
+
+### What changed
+
+* Restore application SIGINT and SIGTERM handlers after a crawl, including early stops and exceptions. Forward signals received during the crawl to the previous callable handlers after the crawl has finished. Thanks @mattiasgeniar! (#515)
+* Keep signal state separate for nested and repeated crawls, including crawls started from application signal handlers.
+
+**Full changelog**: https://github.com/spatie/crawler/compare/9.4.3...9.4.4
+
 ## 9.4.3 - 2026-11-23
 
 ### What changed
