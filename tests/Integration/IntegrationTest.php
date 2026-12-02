@@ -2,7 +2,9 @@
 
 use GuzzleHttp\Middleware;
 use Spatie\Crawler\Crawler;
+use Spatie\Crawler\CrawlProgress;
 use Spatie\Crawler\CrawlResponse;
+use Spatie\Crawler\Enums\FinishReason;
 use Spatie\Crawler\Test\TestServer\TestServer;
 use Spatie\Crawler\Throttlers\AdaptiveThrottle;
 use Spatie\Crawler\Throttlers\FixedDelayThrottle;
@@ -143,6 +145,76 @@ it('throttle is called on real failed requests', function () {
 
     // sleep() should be called for both the parent page (fulfilled) and the 404 (failed).
     expect($sleepCount)->toBeGreaterThanOrEqual(2);
+});
+
+it('reports a failed request that reaches the crawl limit', function (string $limitMethod) {
+    $failed = [];
+    $finished = null;
+
+    $reason = Crawler::create(TestServer::baseUrl().'/link-to-404')
+        ->ignoreRobots()
+        ->concurrency(1)
+        ->{$limitMethod}(2)
+        ->onFailed(function (string $url) use (&$failed) {
+            $failed[] = $url;
+        })
+        ->onFinished(function (FinishReason $reason, CrawlProgress $progress) use (&$finished) {
+            $finished = [$reason, $progress->urlsCrawled, $progress->urlsFailed];
+        })
+        ->start();
+
+    expect($reason)->toBe(FinishReason::CrawlLimitReached);
+    expect($failed)->toBe([TestServer::baseUrl().'/not-found']);
+    expect($finished)->toBe([
+        FinishReason::CrawlLimitReached,
+        1,
+        1,
+    ]);
+})->with(['limit', 'limitPerExecution']);
+
+it('reports concurrent failures that reach the crawl limit and does not schedule further urls', function () {
+    $failed = [];
+    $crawled = [];
+    $requested = [];
+    $finished = null;
+
+    $trackRequests = Middleware::mapRequest(function ($request) use (&$requested) {
+        $requested[] = (string) $request->getUri();
+
+        return $request;
+    });
+
+    $reason = Crawler::create(TestServer::baseUrl().'/link-to-two-404s')
+        ->ignoreRobots()
+        ->concurrency(10)
+        ->limit(3)
+        ->middleware($trackRequests, 'track-requests')
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->onFailed(function (string $url) use (&$failed) {
+            $failed[] = $url;
+        })
+        ->onFinished(function (FinishReason $reason, CrawlProgress $progress) use (&$finished) {
+            $finished = [$reason, $progress->urlsCrawled, $progress->urlsFailed];
+        })
+        ->start();
+
+    expect($reason)->toBe(FinishReason::CrawlLimitReached);
+    expect($crawled)->toBe([TestServer::baseUrl().'/link-to-two-404s']);
+    expect($failed)->toEqualCanonicalizing([
+        TestServer::baseUrl().'/not-found-a',
+        TestServer::baseUrl().'/not-found-b',
+    ]);
+    expect($finished)->toBe([
+        FinishReason::CrawlLimitReached,
+        1,
+        2,
+    ]);
+    expect($requested)->toContain(TestServer::baseUrl().'/link-to-two-404s');
+    expect($requested)->toContain(TestServer::baseUrl().'/not-found-a');
+    expect($requested)->toContain(TestServer::baseUrl().'/not-found-b');
+    expect($requested)->not->toContain(TestServer::baseUrl().'/page1');
 });
 
 it('respects robots.txt over real http', function () {

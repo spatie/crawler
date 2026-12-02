@@ -68,7 +68,7 @@ it('reports regular request timeouts', function () {
     expect($capturedExceptions[0]->getMessage())->toBe('Connection timed out');
 });
 
-it('does not report failure when crawler has reached limits', function () {
+it('does not report failure when the crawler has reached its time limit', function (?int $countLimit) {
     $capturedExceptions = [];
 
     $crawlUrl = new CrawlUrl('https://example.com/timeout');
@@ -77,7 +77,7 @@ it('does not report failure when crawler has reached limits', function () {
     $queue->add($crawlUrl);
 
     $crawler = Crawler::create('https://example.com')
-        ->limit(0)
+        ->timeLimit(0)
         ->onFailed(function (
             string $url,
             RequestException $exception,
@@ -85,13 +85,55 @@ it('does not report failure when crawler has reached limits', function () {
             $capturedExceptions[] = $exception;
         });
 
+    if ($countLimit !== null) {
+        $crawler->limit($countLimit);
+    }
+
     $crawler->crawlQueue($queue);
 
     $handler = new CrawlRequestFailed($crawler);
     $handler(new ConnectException('Connection timed out', new Request('GET', 'https://example.com/timeout')), $crawlUrl->id);
 
     expect($capturedExceptions)->toBeEmpty();
-});
+    expect($crawler->getCrawlProgress()->urlsFailed)->toBe(0);
+})->with([
+    'without a count limit' => [null],
+    'when the count limit is also exhausted' => [0],
+]);
+
+it('does not report failure when the crawler is interrupted', function (?int $countLimit) {
+    $capturedExceptions = [];
+
+    $crawlUrl = new CrawlUrl('https://example.com/timeout');
+
+    $queue = new ArrayCrawlQueue;
+    $queue->add($crawlUrl);
+
+    $crawler = Crawler::create('https://example.com')
+        ->onFailed(function (
+            string $url,
+            RequestException $exception,
+        ) use (&$capturedExceptions) {
+            $capturedExceptions[] = $exception;
+        });
+
+    if ($countLimit !== null) {
+        $crawler->limit($countLimit);
+    }
+
+    $crawler->crawlQueue($queue);
+
+    invade($crawler)->shouldStop = true;
+
+    $handler = new CrawlRequestFailed($crawler);
+    $handler(new ConnectException('Connection timed out', new Request('GET', 'https://example.com/timeout')), $crawlUrl->id);
+
+    expect($capturedExceptions)->toBeEmpty();
+    expect($crawler->getCrawlProgress()->urlsFailed)->toBe(0);
+})->with([
+    'without a count limit' => [null],
+    'when the count limit is also exhausted' => [0],
+]);
 
 it('creates a fresh request for non-ConnectException errors', function () {
     $capturedExceptions = [];

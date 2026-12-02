@@ -40,6 +40,15 @@ switch ($uri) {
         echo '<html><body><a href="/not-found">Broken link</a></body></html>';
         break;
 
+    case '/link-to-two-404s':
+        header('Content-Type: text/html');
+        echo '<html><body>';
+        echo '<a href="/not-found-a">Broken A</a>';
+        echo '<a href="/not-found-b">Broken B</a>';
+        echo '<a href="/page1">Page 1</a>';
+        echo '</body></html>';
+        break;
+
     case '/link-to-secret':
         header('Content-Type: text/html');
         echo '<html><body><a href="/secret">Secret link</a></body></html>';
