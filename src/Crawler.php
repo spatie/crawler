@@ -462,7 +462,6 @@ class Crawler
     public function hasReachedLimits(): bool
     {
         return $this->shouldStop
-            || $this->reachedCrawlLimits()
             || $this->reachedTimeLimits();
     }
 
