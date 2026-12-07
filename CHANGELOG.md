@@ -2,6 +2,17 @@
 
 All notable changes to `spatie/crawler` will be documented in this file.
 
+## 9.4.5 - 2026-12-07
+
+### What changed
+
+* Fix missing `crawlFailed()` notifications and failure counts when the last request allowed by `limit()` or `limitPerExecution()` fails. Concurrent requests already in flight are now reported too. Thanks @MohannadElemary! ([#517](https://github.com/spatie/crawler/pull/517), fixes [#516](https://github.com/spatie/crawler/issues/516))
+* Preserve total and per-execution scheduling limits, public `hasReachedLimits()` behavior, and failure suppression for interruption and time limits.
+* Add regression coverage for observer arguments, concurrent failures, and resumed crawl accounting.
+* Add Byteful sponsorship to the README. ([#518](https://github.com/spatie/crawler/pull/518))
+
+**Full changelog**: https://github.com/spatie/crawler/compare/9.4.4...9.4.5
+
 ## 9.4.4 - 2026-11-30
 
 ### What changed
