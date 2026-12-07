@@ -69,6 +69,12 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
+## Sponsor
+
+[![Byteful, proud sponsor of crawler](.github/assets/byteful.png)](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=crawler_github_sponsorship)
+
+[Byteful](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=crawler_github_sponsorship) supplies ethical residential, mobile, ISP, and datacenter proxies, plus scraping and AI automation tools. Use code CRAWLER10: 10% off residential proxies.
+
 ## Support us
 
 [<img src="https://spatie.be/github-ad-image/crawler.jpg" width="419px" />](https://spatie.be/github-ad-click/crawler)
