@@ -466,6 +466,11 @@ class Crawler
             || $this->reachedTimeLimits();
     }
 
+    public function isInterrupted(): bool
+    {
+        return $this->shouldStop;
+    }
+
     public function applyDelay(): void
     {
         if ($this->throttle !== null) {

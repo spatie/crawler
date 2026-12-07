@@ -15,7 +15,7 @@ class CrawlRequestFailed
 
     public function __invoke(Exception $exception, mixed $index): void
     {
-        if ($this->crawler->hasReachedLimits()) {
+        if ($this->crawler->isInterrupted() || $this->crawler->reachedTimeLimits()) {
             return;
         }
 
