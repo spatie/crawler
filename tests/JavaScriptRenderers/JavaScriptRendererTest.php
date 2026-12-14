@@ -39,6 +39,40 @@ it('can use a custom javascript renderer', function () {
     expect($crawled)->toContain('https://example.com/js-page');
 });
 
+it('renders the same uri that was requested', function () {
+    $renderer = new class implements JavaScriptRenderer
+    {
+        /** @var array<int, string> */
+        public array $renderedUrls = [];
+
+        public function getRenderedHtml(string $url): string
+        {
+            $this->renderedUrls[] = $url;
+
+            return str_ends_with($url, '/topic')
+                ? '<html><body>Topic</body></html>'
+                : '<html><body><a href="https://other.test\\@example.com/topic">Topic</a></body></html>';
+        }
+    };
+
+    Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<html><body>No JS</body></html>',
+            'https://other.test%5C@example.com/topic' => '<html><body>Topic</body></html>',
+        ])
+        ->ignoreRobots()
+        ->internalOnly()
+        ->executeJavaScript($renderer)
+        ->start();
+
+    // A browser reads `\` as `/`, so the raw link would be loaded from other.test.
+    // Links found on a page are requested without userinfo.
+    expect($renderer->renderedUrls)->toBe([
+        'https://example.com/',
+        'https://example.com/topic',
+    ]);
+});
+
 it('throws MissingJavaScriptRenderer when browsershot is not installed', function () {
     Crawler::create('https://example.com')->executeJavaScript();
 })->throws(MissingJavaScriptRenderer::class);

@@ -5,6 +5,7 @@ namespace Spatie\Crawler\Handlers;
 use Exception;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RedirectMiddleware;
 use Psr\Http\Message\ResponseInterface;
@@ -55,7 +56,9 @@ class CrawlRequestFulfilled
 
         if ($renderer !== null) {
             try {
-                $body = $renderer->getRenderedHtml($crawlUrl->url);
+                // Render the URI that was requested, not the raw link. A browser reads
+                // `\` as `/`, so it would load `http://other-host\@host/` from `other-host`.
+                $body = $renderer->getRenderedHtml((string) new Uri($crawlUrl->url));
             } catch (Throwable $exception) {
                 // What a renderer throws depends on its implementation (symfony/process
                 // exceptions for Browsershot, Guzzle exceptions for Cloudflare, ...).
