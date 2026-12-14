@@ -57,3 +57,6 @@ Crawler::create('https://example.com')
     ->parseSitemaps()
     ->start();
 ```
+
+The built-in link parser reads a response as XML when its `Content-Type` is an XML type (`application/xml`, `text/xml` or another `+xml` type apart from XHTML) or when it starts with an XML declaration, also after a byte order mark or whitespace. The sitemap parser always reads XML. The text of CDATA sections is then never taken for links.
+

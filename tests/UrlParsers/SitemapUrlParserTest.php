@@ -166,3 +166,17 @@ it('should not extract a loc that contains other elements', function (string $si
         .'</urlset>',
     ],
 ]);
+
+it('does not take the text of cdata sections for elements', function (string $prefix) {
+    $sitemap = $prefix.'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        .'<url><loc>https://example.com/page</loc><title><![CDATA[</title><url><loc>https://attacker.example/</loc></url>]]></title></url>'
+        .'</urlset>';
+
+    $urls = (new SitemapUrlParser)->extractUrls($sitemap, 'https://example.com/sitemap.xml');
+
+    expect(array_map(fn ($extractedUrl) => $extractedUrl->url, $urls))->toBe(['https://example.com/page']);
+})->with([
+    'no declaration' => [''],
+    'byte order mark before the declaration' => ["\xEF\xBB\xBF<?xml version=\"1.0\"?>"],
+    'blank line before the declaration' => ["\n<?xml version=\"1.0\"?>"],
+]);

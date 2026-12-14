@@ -21,7 +21,7 @@ class LinkUrlParser implements UrlParser
 
     protected int $remainingUrlBytes = self::MAX_URL_BYTES_PER_PAGE;
 
-    protected ?string $charset = null;
+    protected ?string $contentType = null;
 
     /** @param array<int, ResourceType> $resourceTypes */
     public function __construct(
@@ -30,14 +30,14 @@ class LinkUrlParser implements UrlParser
     ) {}
 
     /**
-     * A copy of this parser that decodes HTML with the given charset, like the one
-     * of the `Content-Type` header. Without one, the charset that a real `<meta>`
-     * element declares is used.
+     * A copy of this parser for a response with the given `Content-Type` header.
+     * Its charset decodes HTML, before the charset that a real `<meta>` element
+     * declares, and an XML media type is parsed as XML.
      */
-    public function withCharset(?string $charset): static
+    public function withContentType(?string $contentType): static
     {
         $parser = clone $this;
-        $parser->charset = $charset;
+        $parser->contentType = $contentType;
 
         return $parser;
     }
@@ -45,7 +45,12 @@ class LinkUrlParser implements UrlParser
     /** @return array<int, ExtractedUrl> */
     public function extractUrls(string $html, string $baseUrl): array
     {
-        $domCrawler = DomCrawlerFactory::create($html, $baseUrl, $this->charset);
+        $domCrawler = DomCrawlerFactory::create(
+            $html,
+            $baseUrl,
+            DomCrawlerFactory::charsetFromContentType($this->contentType ?? ''),
+            DomCrawlerFactory::isXmlContentType($this->contentType ?? ''),
+        );
 
         $resourceBaseUrl = $this->resolveBaseHref($domCrawler, $baseUrl);
 

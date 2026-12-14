@@ -28,9 +28,12 @@ class SafeDomCrawler extends Crawler
 
     protected const DOCTYPE_WITHOUT_INTERNAL_SUBSET = '/<!DOCTYPE\s+[^\s\[<>"\']+(?:\s+(?:SYSTEM|PUBLIC\s+(?:"[^"\[<>]*"|\'[^\'\[<>]*\'))\s+(?:"[^"\[<>]*"|\'[^\'\[<>]*\'))?\s*>/';
 
+    public bool $refusedXml = false;
+
     public function addXmlContent(string $content, string $charset = 'UTF-8', int $options = LIBXML_NONET): void
     {
         if ($this->mayHaveInternalSubset($content)) {
+            $this->refusedXml = true;
             $content = '';
         }
 

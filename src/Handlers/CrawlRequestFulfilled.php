@@ -110,9 +110,10 @@ class CrawlRequestFulfilled
 
         // A rendered page is the browser's DOM written out as UTF-8, whatever
         // charset the response was sent in. Otherwise the header decides.
-        $charset = $renderer !== null
-            ? 'UTF-8'
-            : DomCrawlerFactory::charsetFromContentType($response->getHeaderLine('Content-Type'));
+        $contentType = $renderer !== null
+            ? 'text/html; charset=UTF-8'
+            : $response->getHeaderLine('Content-Type');
+        $charset = DomCrawlerFactory::charsetFromContentType($contentType);
 
         $extractedUrls = [];
 
@@ -121,7 +122,7 @@ class CrawlRequestFulfilled
                 $urlParser = $this->crawler->getUrlParser();
 
                 if ($urlParser instanceof LinkUrlParser) {
-                    $urlParser = $urlParser->withCharset($charset);
+                    $urlParser = $urlParser->withContentType($contentType);
                 }
 
                 $extractedUrls = $urlParser->extractUrls($body, $baseUrl);

@@ -24,7 +24,7 @@ function extractedUrls(string $html, ?string $charset = null): array
 {
     return array_map(
         fn ($extractedUrl) => $extractedUrl->url,
-        (new LinkUrlParser)->withCharset($charset)->extractUrls($html, 'https://example.com/'),
+        (new LinkUrlParser)->withContentType($charset === null ? null : "text/html; charset={$charset}")->extractUrls($html, 'https://example.com/'),
     );
 }
 
@@ -64,7 +64,7 @@ it('falls back to ISO-8859-1 when html without a charset is not UTF-8', function
 it('reads html with a byte order mark as UTF-8', function () {
     $html = "\xEF\xBB\xBF".'<html><head><meta charset="iso-8859-1"></head><body><a href="/page">café</a></body></html>';
 
-    $urls = (new LinkUrlParser)->withCharset('iso-8859-1')->extractUrls($html, 'https://example.com/');
+    $urls = (new LinkUrlParser)->withContentType('text/html; charset=iso-8859-1')->extractUrls($html, 'https://example.com/');
 
     expect($urls[0]->linkText)->toBe('café');
 });
@@ -73,10 +73,10 @@ it('prefers the given charset over the one of a meta element', function () {
     // "Привет" in windows-1251
     $html = "<html><head><meta charset=\"iso-8859-1\"></head><body><a href=\"/page\">\xcf\xf0\xe8\xe2\xe5\xf2</a></body></html>";
 
-    $urls = (new LinkUrlParser)->withCharset('windows-1251')->extractUrls($html, 'https://example.com/');
+    $urls = (new LinkUrlParser)->withContentType('text/html; charset=windows-1251')->extractUrls($html, 'https://example.com/');
     expect($urls[0]->linkText)->toBe('Привет');
 
-    $urls = (new LinkUrlParser)->withCharset('unknown')->extractUrls($html, 'https://example.com/');
+    $urls = (new LinkUrlParser)->withContentType('text/html; charset=unknown')->extractUrls($html, 'https://example.com/');
     expect($urls[0]->linkText)->toBe('Ïðèâåò');
 });
 

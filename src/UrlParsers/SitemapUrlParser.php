@@ -14,7 +14,17 @@ class SitemapUrlParser implements UrlParser
     /** @return array<int, ExtractedUrl> */
     public function extractUrls(string $html, string $baseUrl): array
     {
-        $domCrawler = new SafeDomCrawler($html, $baseUrl);
+        // A sitemap is always XML. Left to detect the type itself, DomCrawler parses
+        // everything that does not start with "<?xml" as HTML, which has no CDATA
+        // sections and would turn the text inside them into elements.
+        $domCrawler = new SafeDomCrawler(null, $baseUrl);
+        $domCrawler->addXmlContent(ltrim($html, "\xEF\xBB\xBF \t\r\n"));
+
+        // A broken sitemap is not XML at all. The HTML parser recovers what it can,
+        // and a sitemap with correctly escaped CDATA never ends up here.
+        if ($domCrawler->count() === 0 && ! $domCrawler->refusedXml) {
+            $domCrawler = new SafeDomCrawler($html, $baseUrl);
+        }
 
         $urls = [];
         $seen = [];

@@ -21,11 +21,23 @@ class DomCrawlerFactory
      * a real `<meta>` element declares, then UTF-8 or ISO-8859-1 (which HTML
      * reads as windows-1252), as DomCrawler would have picked.
      */
-    public static function create(string $html, ?string $baseUrl = null, ?string $charset = null): DomCrawler
+    public static function create(string $html, ?string $baseUrl = null, ?string $charset = null, bool $isXml = false): DomCrawler
     {
-        if (str_starts_with($html, '<?xml')) {
+        // HTML has no CDATA sections, so XML that is parsed as HTML would turn the
+        // escaped text inside them into elements. XML is recognised by its media
+        // type or by its declaration, also after a byte order mark or whitespace.
+        $xml = ltrim($html, "\xEF\xBB\xBF \t\r\n");
+
+        if ($isXml || str_starts_with($xml, '<?xml')) {
             // XML declares its own encoding
-            return new SafeDomCrawler($html, $baseUrl);
+            $domCrawler = new SafeDomCrawler(null, $baseUrl);
+            $domCrawler->addXmlContent($xml);
+
+            // Broken XML yields no document; the HTML parser below recovers what it
+            // can. XML with correctly escaped CDATA never ends up there.
+            if ($domCrawler->count() > 0 || $domCrawler->refusedXml) {
+                return $domCrawler;
+            }
         }
 
         if (str_starts_with($html, "\xEF\xBB\xBF")) {
@@ -50,6 +62,15 @@ class DomCrawlerFactory
         }
 
         return self::parseHtml($html, $baseUrl, $declaredEncoding);
+    }
+
+    /** Whether a `Content-Type` is XML, apart from XHTML, which is often served for HTML parsers too */
+    public static function isXmlContentType(string $contentType): bool
+    {
+        $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+
+        return in_array($mediaType, ['application/xml', 'text/xml'], true)
+            || (str_ends_with($mediaType, '+xml') && $mediaType !== 'application/xhtml+xml');
     }
 
     public static function charsetFromContentType(string $contentType): ?string

@@ -358,3 +358,19 @@ it('does not parse an xml page that has an internal dtd subset', function () {
 
     expect($urls)->toBeEmpty();
 });
+
+it('does not take the text of cdata sections in xml for links', function () {
+    $feed = '<feed><entry><title><![CDATA[<a href="https://attacker.example/">x</a>]]></title><link href="https://example.com/post"/></entry></feed>';
+
+    $urls = (new LinkUrlParser)->withContentType('application/xml')->extractUrls($feed, 'https://example.com/');
+
+    expect(array_map(fn ($extractedUrl) => $extractedUrl->url, $urls))->not->toContain('https://attacker.example/');
+});
+
+it('keeps parsing an xhtml page served as html as html', function () {
+    $html = '<?xml version="1.0"?><html><head><script src="a.js"/></head><body><a href="/page">Page</a></body></html>';
+
+    $urls = (new LinkUrlParser)->withContentType('text/html')->extractUrls($html, 'https://example.com/');
+
+    expect(array_map(fn ($extractedUrl) => $extractedUrl->url, $urls))->toContain('https://example.com/page');
+});
