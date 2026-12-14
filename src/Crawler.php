@@ -640,8 +640,10 @@ class Crawler
                 continue;
             }
 
-            $shouldCrawl = $this->matchesAlwaysCrawl($crawlUrl->url)
-                || ($this->isAllowedByRobotsTxt($crawlUrl->url) && $this->getCrawlProfile()->shouldCrawl($crawlUrl->url));
+            $url = $this->normalizeUrlForCrawling($crawlUrl->url);
+
+            $shouldCrawl = $this->matchesAlwaysCrawl($url)
+                || ($this->isAllowedByRobotsTxt($url) && $this->getCrawlProfile()->shouldCrawl($url));
 
             if (! $shouldCrawl) {
                 $this->crawlQueue->markAsProcessed($crawlUrl);

@@ -122,4 +122,6 @@ Crawler::create('https://example.com')
 
 When a URL matches both an `alwaysCrawl` and a `neverCrawl` pattern, `alwaysCrawl` wins.
 
+Patterns, robots rules and your crawl profile see each URL in a normalized form, the way it is requested: the host in lower case, without user info, a fragment, a default port or dot segments, with an empty path written as `/`, and with percent-encoded letters and digits decoded. So `http://STATUS.example.com:80/%61dmin` is matched as `http://status.example.com/admin`. Your observers still receive the URL as it was found.
+
 URLs longer than 1024 bytes cannot be matched against patterns. Such a URL never matches an `alwaysCrawl` pattern, and it is not crawled when any `neverCrawl` pattern is configured.

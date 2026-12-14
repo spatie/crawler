@@ -152,3 +152,27 @@ it('never crawls a url matching a neverCrawl pattern when it is longer than fnma
     expect($crawled)->toContain('https://example.com/page');
     expect($crawled)->not->toContain($longUrl);
 });
+
+it('applies neverCrawl patterns to the url that is requested, whatever its spelling', function (string $link) {
+    $crawled = [];
+
+    Crawler::create('http://shop.test')
+        ->fake([
+            'http://shop.test' => "<a href=\"{$link}\">Link</a>",
+        ])
+        ->ignoreRobots()
+        ->neverCrawl(['http://status.shop.test/*', '*/admin/*'])
+        ->onWillCrawl(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->start();
+
+    expect($crawled)->toBe(['http://shop.test/']);
+})->with([
+    'upper-case host' => ['http://STATUS.shop.test/'],
+    'default port' => ['http://status.shop.test:80/'],
+    'user info' => ['http://x@status.shop.test/'],
+    'empty path' => ['http://status.shop.test'],
+    'percent-encoded letter' => ['/%61dmin/users'],
+    'dot segments' => ['/public/../admin/users'],
+]);

@@ -3,6 +3,9 @@
 namespace Spatie\Crawler\Concerns;
 
 use Closure;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriNormalizer;
+use InvalidArgumentException;
 use Spatie\Crawler\CrawlProfiles\ClosureCrawlProfile;
 use Spatie\Crawler\CrawlProfiles\CrawlAllUrls;
 use Spatie\Crawler\CrawlProfiles\CrawlInternalUrls;
@@ -126,6 +129,8 @@ trait HasCrawlScope
      */
     public function isInCrawlScope(string $url): bool
     {
+        $url = $this->normalizeUrlForCrawling($url);
+
         if ($this->matchesAlwaysCrawl($url)) {
             return true;
         }
@@ -135,6 +140,40 @@ trait HasCrawlScope
         }
 
         return $this->getCrawlProfile()->shouldCrawl($url);
+    }
+
+    /**
+     * Patterns and profiles must judge the URL that is requested, not one of its
+     * many spellings. PSR-7 and curl would otherwise lowercase the host, drop a
+     * default port and so on after the checks, and the server decodes letters
+     * that were percent-encoded, so `http://STATUS.example.com/%61dmin` would
+     * get past a `neverCrawl()` pattern for `*://status.example.com/admin*`.
+     */
+    public function normalizeUrlForCrawling(string $url): string
+    {
+        try {
+            $uri = new Uri($url);
+        } catch (InvalidArgumentException) {
+            // Reported as malformed when it is requested
+            return $url;
+        }
+
+        // curl reads a decimal host, such as 2130706433, as an IPv4 address
+        $host = $uri->getHost();
+        if (preg_match('/^\d{1,10}$/', $host) && (int) $host <= 0xFFFFFFFF) {
+            $uri = $uri->withHost(long2ip((int) $host));
+        }
+
+        $uri = UriNormalizer::normalize(
+            $uri->withFragment('')->withUserInfo(''),
+            UriNormalizer::CAPITALIZE_PERCENT_ENCODING
+            | UriNormalizer::DECODE_UNRESERVED_CHARACTERS
+            | UriNormalizer::CONVERT_EMPTY_PATH
+            | UriNormalizer::REMOVE_DEFAULT_PORT
+            | UriNormalizer::REMOVE_DOT_SEGMENTS,
+        );
+
+        return (string) $uri;
     }
 
     public function getCrawlProfile(): CrawlProfile
