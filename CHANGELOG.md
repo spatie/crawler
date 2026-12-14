@@ -2,6 +2,26 @@
 
 All notable changes to `spatie/crawler` will be documented in this file.
 
+## 9.5.0 - 2026-12-14
+
+### What changed
+
+* Fix 43 security and robustness issues reported by Anthropic's OSS Scanner. Each fix is its own commit and names its finding ID. ([#519](https://github.com/spatie/crawler/pull/519))
+* Send `token()`, `basicAuth()`, `headers()` and `queryParameters()` only to the crawled site: the start URL's host plus what `matchWww()` and `includeSubdomains()` admit, on every redirect hop. Add `sendCredentialsToHosts()` to allow more hosts. An https crawl never sends them over http, and `cookies()` cookies become Secure. A `User-Agent` set with `headers()` still goes everywhere.
+* Follow a redirect only when its target is in the crawl scope; otherwise report the redirecting URL as failed. An `internalOnly()` crawl from `example.com` that redirects to `www.` needs `matchWww()`.
+* Fetch robots.txt only when the start URL is in scope, and read at most 500 KiB of it.
+* Apply scope checks such as `neverCrawl()` and `internalOnly()` to the normalized URL. Observers still get the URL as found.
+* Make `limit()` cap the queue as well, and bound URL length, transfer stats and the default cookie jar.
+* Stop the download at `maxResponseSizeInBytes()`, also with `stream()`, which now respects `requestTimeout()`. `requestTimeout()` covers all redirects of a URL together.
+* Report malformed links and parser errors through `onFailed()` instead of aborting the crawl. Malformed links no longer appear in `foundUrls()`.
+* Refuse XML with an internal DTD subset, recognise XML by Content-Type or declaration, and always parse sitemaps as XML.
+* Refuse cookies set for public suffixes such as `Domain=com`.
+* Give `CloudflareRenderer` a 10 s connect timeout, a 30 s request timeout and a 12 MB response cap, and report renderer failures as failed URLs. Renderers can implement `ReportsFinalUrl`; a rendered page that ends outside the crawl scope fails.
+* Fix `CrawlSubdomains` accepting any host that ends in a dot, `depth()` missing pages at concurrency above 1, queue deduplication ignoring user info, Cloudflare JSON errors becoming empty pages, and `middleware()`/`retry()` piling up on repeated crawls.
+* Require `guzzlehttp/psr7` 2.12.2 or later, which rejects malformed hosts.
+
+**Full changelog**: https://github.com/spatie/crawler/compare/9.4.5...9.5.0
+
 ## 9.4.5 - 2026-12-07
 
 ### What changed
