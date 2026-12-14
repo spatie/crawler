@@ -47,7 +47,7 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
-The `connectTimeout` method sets the maximum number of seconds to wait while trying to connect to the server. The `requestTimeout` method sets the maximum number of seconds to wait for the entire request (including the response) to complete.
+The `connectTimeout` method sets the maximum number of seconds to wait while trying to connect to the server. The `requestTimeout` method sets the maximum number of seconds to wait for the entire request (including the response) to complete. That limit covers all redirects of a URL together. With `retry`, each attempt gets the full timeout, and all attempts and redirects of a URL together get the timeout once per attempt.
 
 ## Authentication
 

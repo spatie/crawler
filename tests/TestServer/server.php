@@ -137,6 +137,14 @@ switch ($uri) {
         echo str_repeat('x', 1024 * 1024);
         break;
 
+    case '/slow-redirect-3':
+    case '/slow-redirect-2':
+    case '/slow-redirect-1':
+        usleep(400_000);
+        $hop = (int) substr($uri, -1);
+        header('Location: '.($hop > 1 ? '/slow-redirect-'.($hop - 1) : '/page1'), true, 302);
+        break;
+
     default:
         http_response_code(404);
         header('Content-Type: text/html');

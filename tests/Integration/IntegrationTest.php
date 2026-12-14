@@ -555,3 +555,25 @@ it('does not download the body of a response that allowedMimeTypes excludes', fu
 
     expect($bodySizes)->toBe([TestServer::baseUrl().'/large-download' => 0]);
 });
+
+it('applies the request timeout to a whole redirect chain', function () {
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create(TestServer::baseUrl().'/slow-redirect-3')
+        ->ignoreRobots()
+        ->depth(0)
+        ->requestTimeout(1)
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->onFailed(function (string $url) use (&$failed) {
+            $failed[] = $url;
+        })
+        ->start();
+
+    // Every hop answers within the timeout, the chain as a whole does not
+    expect($crawled)->toBeEmpty();
+    expect($failed)->toBe([TestServer::baseUrl().'/slow-redirect-3']);
+});
+

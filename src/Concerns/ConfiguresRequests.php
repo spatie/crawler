@@ -316,6 +316,33 @@ trait ConfiguresRequests
 
         $stack->push($this->createResponseSizeLimitMiddleware(), 'response_size_limit');
 
+        // Guzzle restarts the timeout for every redirect hop and retry. One
+        // deadline for all of them keeps a chain of slow redirects from
+        // holding a URL for a multiple of the request timeout.
+        $timeout = (float) ($options[RequestOptions::TIMEOUT] ?? 0);
+
+        if ($timeout > 0) {
+            $budget = $timeout * ($this->retryTimes + 1);
+
+            $stack->unshift(fn (callable $handler) => function (RequestInterface $request, array $options) use ($handler, $budget) {
+                $options['crawler_deadline'] ??= microtime(true) + $budget;
+
+                return $handler($request, $options);
+            }, 'request_deadline');
+
+            $stack->push(fn (callable $handler) => function (RequestInterface $request, array $options) use ($handler, $timeout) {
+                $remaining = ($options['crawler_deadline'] ?? INF) - microtime(true);
+
+                if ($remaining <= 0) {
+                    return Create::rejectionFor(new RequestException('The request timeout was used up by its redirects and retries', $request));
+                }
+
+                $options[RequestOptions::TIMEOUT] = min($options[RequestOptions::TIMEOUT] ?? $timeout, $remaining);
+
+                return $handler($request, $options);
+            }, 'request_timeout');
+        }
+
         $options['handler'] = $stack;
 
         $this->client = new Client($options);
