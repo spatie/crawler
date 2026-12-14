@@ -10,7 +10,10 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\DroppingStream;
 use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RedirectMiddleware;
 use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
@@ -311,6 +314,8 @@ trait ConfiguresRequests
             $stack->push($middleware, $name);
         }
 
+        $stack->push($this->createResponseSizeLimitMiddleware(), 'response_size_limit');
+
         $options['handler'] = $stack;
 
         $this->client = new Client($options);
@@ -391,6 +396,41 @@ trait ConfiguresRequests
         $site = new CrawlInternalUrls($this->baseUrl, $this->matchWww, $this->includeSubdomains);
 
         return $site->shouldCrawl((string) $uri);
+    }
+
+    protected function createResponseSizeLimitMiddleware(): callable
+    {
+        return fn (callable $handler) => function (RequestInterface $request, array $options) use ($handler) {
+            if (! empty($options[RequestOptions::STREAM]) || isset($options[RequestOptions::SINK])) {
+                return $handler($request, $options);
+            }
+
+            // A response that is not streamed is buffered in full, decoded, before
+            // the crawler reads its first byte. This sink refuses data beyond the
+            // maximum response size, which makes the handler end the transfer.
+            // A request can bring its own limit, like the one of robots.txt
+            $maximumResponseSize = max(0, $options['crawler_maximum_response_size'] ?? $this->getMaximumResponseSize());
+            $sink = new DroppingStream(Utils::streamFor(), $maximumResponseSize);
+            $options[RequestOptions::SINK] = $sink;
+
+            return $handler($request, $options)->then(null, function (mixed $reason) use ($sink, $maximumResponseSize) {
+                // Guzzle 8 removed getResponse() from the base RequestException.
+                $response = $reason instanceof RequestException && method_exists($reason, 'getResponse')
+                    ? $reason->getResponse()
+                    : null;
+
+                if ($response === null || $sink->getSize() < $maximumResponseSize) {
+                    return Create::rejectionFor($reason);
+                }
+
+                // The handler reports the full sink as a failed write. The crawler
+                // never reads past the maximum response size, so what was buffered
+                // is the response it would have seen anyway.
+                $sink->rewind();
+
+                return $response->withBody($sink);
+            });
+        };
     }
 
     protected function createRetryMiddleware(): callable

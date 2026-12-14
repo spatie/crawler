@@ -573,7 +573,11 @@ class Crawler
         try {
             $parsed = parse_url($this->baseUrl);
             $robotsUrl = ($parsed['scheme'] ?? 'https').'://'.($parsed['host'] ?? '').(isset($parsed['port']) ? ':'.$parsed['port'] : '').'/robots.txt';
-            $response = $client->get($robotsUrl);
+            // robots.txt has its own size limit; one cut to the page limit could
+            // lose rules or end in a rule that matches more than the site meant.
+            $response = $client->get($robotsUrl, [
+                'crawler_maximum_response_size' => self::MAXIMUM_ROBOTS_TXT_SIZE + 1,
+            ]);
 
             return new RobotsTxt($this->readRobotsTxt($response->getBody()));
         } catch (Exception $exception) {

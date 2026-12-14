@@ -12,6 +12,7 @@ use Spatie\Crawler\Throttlers\AdaptiveThrottle;
 use Spatie\Crawler\Throttlers\FixedDelayThrottle;
 use Spatie\Crawler\Throttlers\Throttle;
 use Spatie\Crawler\TransferStatistics;
+use GuzzleHttp\HandlerStack;
 
 beforeAll(function () {
     TestServer::start();
@@ -301,6 +302,20 @@ it('respects robots.txt over real http', function () {
     expect($secretCrawls)->toBeEmpty();
 });
 
+it('reads robots.txt beyond the maximum response size of pages', function () {
+    $crawled = [];
+
+    Crawler::create(TestServer::baseUrl().'/link-to-secret')
+        ->maxResponseSizeInBytes(512)
+        ->depth(1)
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->start();
+
+    expect(array_filter($crawled, fn (string $url) => str_contains($url, '/secret')))->toBeEmpty();
+});
+
 it('respects depth limits with real http', function () {
     $crawled = [];
 
@@ -447,4 +462,43 @@ it('exposes the transfer stats of the final request after a redirect', function 
 
     expect($stats)->toBeInstanceOf(TransferStatistics::class);
     expect($stats->effectiveUri())->toBe(TestServer::baseUrl().'/page1');
+});
+
+it('does not buffer more than the maximum response size', function () {
+    $crawled = [];
+
+    Crawler::create(TestServer::baseUrl().'/large')
+        ->ignoreRobots()
+        ->depth(1)
+        ->concurrency(1)
+        ->maxResponseSizeInBytes(1024)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[parse_url($url, PHP_URL_PATH)] = [
+                strlen($response->body()),
+                $response->toPsrResponse()->getBody()->getSize(),
+            ];
+        })
+        ->start();
+
+    // The truncated page is still crawled and the link in its first bytes is followed.
+    expect($crawled)->toHaveKeys(['/large', '/page1']);
+    expect($crawled['/large'])->toBe([1024, 1024]);
+});
+
+it('applies its own maximum response size on a shared handler stack', function () {
+    $stack = HandlerStack::create();
+    $bodySizes = [];
+
+    foreach ([1024, 2048] as $maximumResponseSize) {
+        Crawler::create(TestServer::baseUrl().'/large', ['handler' => $stack])
+            ->ignoreRobots()
+            ->depth(0)
+            ->maxResponseSizeInBytes($maximumResponseSize)
+            ->onCrawled(function (string $url, CrawlResponse $response) use (&$bodySizes) {
+                $bodySizes[] = strlen($response->body());
+            })
+            ->start();
+    }
+
+    expect($bodySizes)->toBe([1024, 2048]);
 });

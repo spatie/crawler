@@ -100,9 +100,17 @@ switch ($uri) {
         echo '<html><body><h1>Deep 4</h1></body></html>';
         break;
 
+    case '/large':
+        header('Content-Type: text/html');
+        echo '<html><body><a href="/page1">Page 1</a>';
+        echo str_repeat('a', 1024 * 1024);
+        echo '</body></html>';
+        break;
+
     case '/robots.txt':
         header('Content-Type: text/plain');
-        echo "User-agent: *\nDisallow: /secret\n";
+        // Longer than a small maximum response size of pages
+        echo "User-agent: *\n".str_repeat("# This line only makes the file longer.\n", 40)."Disallow: /secret\n";
         break;
 
     default:
