@@ -196,3 +196,59 @@ it('applies the url size limit to each page separately', function () {
     expect($urls)->toHaveCount(1);
     expect($urls[0]->url)->toBe('https://example.com/page');
 });
+
+it('collects the text of all descendants of a link', function () {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><body><a href="https://example.com/page">Hello <b>big <i>world</i></b><!-- comment --> &amp; more</a></body></html>';
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    expect($urls[0]->linkText)->toBe('Hello big world & more');
+});
+
+it('keeps the text of xml entities in link text', function () {
+    $parser = new LinkUrlParser;
+
+    $xml = '<?xml version="1.0"?><!DOCTYPE root [<!ENTITY first "one <b>two</b>"><!ENTITY second "three">]><root><a href="https://example.com/page">&first; <![CDATA[<cdata>]]></a></root>';
+    $urls = $parser->extractUrls($xml, 'https://example.com');
+
+    expect($urls[0]->linkText)->toBe('one two <cdata>');
+});
+
+it('does not repeat the text of a nested link in the links around it', function () {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><body><a href="https://example.com/card"><object><a href="https://example.com/tag">Tag</a></object> Card title</a></body></html>';
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    expect($urls)->toHaveCount(2);
+    expect($urls[0]->linkText)->toBe(' Card title');
+    expect($urls[1]->linkText)->toBe('Tag');
+});
+
+it('keeps the text of deeply nested links only once', function () {
+    $parser = new LinkUrlParser;
+
+    $links = '';
+    foreach (range(1, 500) as $i) {
+        $links .= "<a href=\"https://example.com/{$i}\">";
+    }
+
+    $html = '<html><body><svg>'.$links.str_repeat('lorem ', 700).'</svg></body></html>';
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    $totalLinkTextLength = array_sum(array_map(fn ($url) => strlen($url->linkText ?? ''), $urls));
+
+    expect($urls)->toHaveCount(500);
+    expect($totalLinkTextLength)->toBe(4000);
+});
+
+it('limits the link text of malformed links', function () {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><body><a href="https://example.com/&#1;">'.str_repeat('lorem ', 700).'</a></body></html>';
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    expect($urls[0]->isMalformed())->toBeTrue();
+    expect(strlen($urls[0]->linkText))->toBe(4000);
+});

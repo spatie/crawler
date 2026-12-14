@@ -2,6 +2,9 @@
 
 namespace Spatie\Crawler\UrlParsers;
 
+use DOMElement;
+use DOMEntityReference;
+use DOMText;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
 use InvalidArgumentException;
@@ -172,7 +175,7 @@ class LinkUrlParser implements UrlParser
         } catch (InvalidArgumentException $exception) {
             return new ExtractedUrl(
                 url: $link->getNode()->getAttribute('href'),
-                linkText: $link->getNode()->textContent ?: null,
+                linkText: $this->extractLinkText($link->getNode()),
                 resourceType: ResourceType::Link,
                 malformedReason: $exception->getMessage(),
             );
@@ -183,7 +186,7 @@ class LinkUrlParser implements UrlParser
         if (preg_match('/[\x00-\x1f\x7f]/', $uri)) {
             return new ExtractedUrl(
                 url: $link->getNode()->getAttribute('href'),
-                linkText: $link->getNode()->textContent ?: null,
+                linkText: $this->extractLinkText($link->getNode()),
                 resourceType: ResourceType::Link,
                 malformedReason: 'URL contains control characters',
             );
@@ -196,7 +199,7 @@ class LinkUrlParser implements UrlParser
         if ($parsed === false) {
             return new ExtractedUrl(
                 url: $link->getNode()->getAttribute('href'),
-                linkText: $link->getNode()->textContent ?: null,
+                linkText: $this->extractLinkText($link->getNode()),
                 resourceType: ResourceType::Link,
                 malformedReason: "Unable to parse URL: {$uri}",
             );
@@ -213,18 +216,14 @@ class LinkUrlParser implements UrlParser
         // Strip fragment
         $uri = explode('#', $uri, 2)[0];
 
-        $linkText = $link->getNode()->textContent;
-        if ($linkText) {
-            // Limit link text to prevent excessive memory usage from large DOM nodes
-            $linkText = mb_strcut($linkText, 0, 4000, 'UTF-8');
-        }
+        $linkText = $this->extractLinkText($link->getNode());
 
         try {
             new Uri($uri);
         } catch (InvalidArgumentException $exception) {
             return new ExtractedUrl(
                 url: $link->getNode()->getAttribute('href'),
-                linkText: $linkText ?: null,
+                linkText: $linkText,
                 resourceType: ResourceType::Link,
                 malformedReason: $exception->getMessage(),
             );
@@ -232,9 +231,46 @@ class LinkUrlParser implements UrlParser
 
         return new ExtractedUrl(
             url: $uri,
-            linkText: $linkText ?: null,
+            linkText: $linkText,
             resourceType: ResourceType::Link,
         );
+    }
+
+    /**
+     * Limit link text to prevent excessive memory usage from large DOM nodes.
+     *
+     * The text of a nested link belongs to that link only. Otherwise every
+     * link around it would keep its own copy of the same text.
+     */
+    protected function extractLinkText(DOMElement $linkNode): ?string
+    {
+        $linkText = '';
+        $depth = 0;
+        $node = $linkNode->firstChild;
+
+        while ($node !== null && strlen($linkText) < 4000) {
+            if ($node instanceof DOMText || $node instanceof DOMEntityReference) {
+                $linkText .= $node->textContent;
+            }
+
+            $isNestedLink = in_array($node->nodeName, ['a', 'link'], true);
+
+            if ($node instanceof DOMElement && ! $isNestedLink && $node->firstChild !== null) {
+                $node = $node->firstChild;
+                $depth++;
+
+                continue;
+            }
+
+            while ($node->nextSibling === null && $depth > 0) {
+                $node = $node->parentNode;
+                $depth--;
+            }
+
+            $node = $node->nextSibling;
+        }
+
+        return mb_strcut($linkText, 0, 4000, 'UTF-8') ?: null;
     }
 
     protected function resolveAndCreateExtractedUrl(string $src, string $baseUrl, ResourceType $resourceType): ?ExtractedUrl
