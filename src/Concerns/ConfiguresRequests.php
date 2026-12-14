@@ -10,6 +10,7 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\RedirectMiddleware;
 use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
@@ -17,6 +18,7 @@ use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\UriInterface;
+use Spatie\Crawler\CrawlProfiles\CrawlInternalUrls;
 use Spatie\Crawler\Faking\FakeHandler;
 use Spatie\Crawler\LimitedCookieJar;
 
@@ -45,6 +47,9 @@ trait ConfiguresRequests
     protected ?string $cookieDomain = null;
 
     protected array $queryParameters = [];
+
+    /** @var array<int, string> */
+    protected array $credentialHosts = [];
 
     protected ?string $userAgent = null;
 
@@ -140,6 +145,22 @@ trait ConfiguresRequests
         return $this;
     }
 
+    /**
+     * Also send the credentials to these hosts. By default they only go to the
+     * hosts that internalOnly() would crawl.
+     *
+     * @param  array<int, string>  $hosts
+     */
+    public function sendCredentialsToHosts(array $hosts): self
+    {
+        $this->credentialHosts = array_merge(
+            $this->credentialHosts,
+            array_map(strtolower(...), $hosts),
+        );
+
+        return $this;
+    }
+
     public function queryParameters(array $parameters): self
     {
         $this->queryParameters = array_merge($this->queryParameters, $parameters);
@@ -180,15 +201,15 @@ trait ConfiguresRequests
 
         $options[RequestOptions::HEADERS] = $options[RequestOptions::HEADERS] ?? [];
 
-        if ($this->userAgent !== null) {
-            $options[RequestOptions::HEADERS]['User-Agent'] = $this->userAgent;
+        // A user agent is no secret, so every host receives it, also one set with headers()
+        foreach ($this->extraHeaders as $name => $value) {
+            if (strcasecmp($name, 'User-Agent') === 0) {
+                $options[RequestOptions::HEADERS]['User-Agent'] = $value;
+            }
         }
 
-        if (! empty($this->extraHeaders)) {
-            $options[RequestOptions::HEADERS] = array_merge(
-                $options[RequestOptions::HEADERS],
-                $this->extraHeaders,
-            );
+        if ($this->userAgent !== null) {
+            $options[RequestOptions::HEADERS]['User-Agent'] = $this->userAgent;
         }
 
         if ($this->connectTimeout !== null) {
@@ -197,18 +218,6 @@ trait ConfiguresRequests
 
         if ($this->requestTimeout !== null) {
             $options[RequestOptions::TIMEOUT] = $this->requestTimeout;
-        }
-
-        if ($this->basicAuthUsername !== null) {
-            $options[RequestOptions::AUTH] = [
-                $this->basicAuthUsername,
-                $this->basicAuthPassword,
-            ];
-        }
-
-        if ($this->authToken !== null) {
-            $options[RequestOptions::HEADERS] = $options[RequestOptions::HEADERS] ?? [];
-            $options[RequestOptions::HEADERS]['Authorization'] = trim($this->authTokenType.' '.$this->authToken);
         }
 
         if ($this->verifySsl === false) {
@@ -224,13 +233,18 @@ trait ConfiguresRequests
                 $this->cookies,
                 $this->cookieDomain,
             );
-            $options[RequestOptions::COOKIES] = new LimitedCookieJar(cookieArray: iterator_to_array($cookieJar));
+            $cookies = iterator_to_array($cookieJar);
+
+            // Like the other credentials, the cookies of an https crawl are not sent over http
+            if (strtolower((string) parse_url($this->baseUrl, PHP_URL_SCHEME)) === 'https') {
+                foreach ($cookies as $cookie) {
+                    $cookie->setSecure(true);
+                }
+            }
+
+            $options[RequestOptions::COOKIES] = new LimitedCookieJar(cookieArray: $cookies);
         } elseif (($options[RequestOptions::COOKIES] ?? null) === true) {
             $options[RequestOptions::COOKIES] = new LimitedCookieJar;
-        }
-
-        if (! empty($this->queryParameters)) {
-            $options[RequestOptions::QUERY] = $this->queryParameters;
         }
 
         if ($this->streamResponses) {
@@ -285,6 +299,10 @@ trait ConfiguresRequests
             $stack->push($this->createStripRedirectHistoryMiddleware(), 'strip_redirect_history');
         }
 
+        // Pushed below the redirect middleware, so every hop of a redirect is
+        // checked again before credentials are added to it.
+        $stack->push(Middleware::mapRequest($this->addCredentials(...)), 'credentials');
+
         if ($this->retryTimes > 0) {
             $stack->push($this->createRetryMiddleware(), 'retry');
         }
@@ -320,6 +338,59 @@ trait ConfiguresRequests
                 ->withoutHeader(RedirectMiddleware::HISTORY_HEADER)
                 ->withoutHeader(RedirectMiddleware::STATUS_HISTORY_HEADER),
         );
+    }
+
+    /**
+     * Extra headers, authentication and query parameters are meant for the
+     * crawled site only. They are added to each request, including every
+     * redirect hop, whose URL belongs to that site, so a linked or redirected
+     * host never receives them. An https crawl does not send them over http.
+     */
+    protected function addCredentials(RequestInterface $request): RequestInterface
+    {
+        $uri = $request->getUri();
+
+        if (! $this->mayReceiveCredentials($uri)) {
+            return $request;
+        }
+
+        foreach ($this->extraHeaders as $name => $value) {
+            $request = $request->withHeader($name, $value);
+        }
+
+        if ($this->authToken !== null) {
+            $request = $request->withHeader('Authorization', trim($this->authTokenType.' '.$this->authToken));
+        }
+
+        if ($this->basicAuthUsername !== null) {
+            $request = $request->withHeader(
+                'Authorization',
+                'Basic '.base64_encode($this->basicAuthUsername.':'.$this->basicAuthPassword),
+            );
+        }
+
+        if (! empty($this->queryParameters)) {
+            $request = $request->withUri(Uri::withQueryValues($uri, $this->queryParameters));
+        }
+
+        return $request;
+    }
+
+    protected function mayReceiveCredentials(UriInterface $uri): bool
+    {
+        $baseScheme = strtolower((string) parse_url($this->baseUrl, PHP_URL_SCHEME));
+
+        if ($baseScheme === 'https' && $uri->getScheme() !== 'https') {
+            return false;
+        }
+
+        if (in_array(strtolower($uri->getHost()), $this->credentialHosts, true)) {
+            return true;
+        }
+
+        $site = new CrawlInternalUrls($this->baseUrl, $this->matchWww, $this->includeSubdomains);
+
+        return $site->shouldCrawl((string) $uri);
     }
 
     protected function createRetryMiddleware(): callable

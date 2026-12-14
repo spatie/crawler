@@ -19,7 +19,7 @@ The user agent is also used when checking `robots.txt` rules, so make sure it ma
 
 ## Extra headers
 
-You can add extra headers to every request the crawler makes using the `headers` method.
+You can add extra headers to the requests for the crawled site using the `headers` method. Like the other [credentials](#which-hosts-receive-credentials), they are not sent to other hosts.
 
 ```php
 use Spatie\Crawler\Crawler;
@@ -32,7 +32,7 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
-The headers will be merged with the default headers. You can call `headers` multiple times. Each call will merge the new headers with the previously set ones.
+The headers will be merged with the default headers. You can call `headers` multiple times. Each call will merge the new headers with the previously set ones. A `User-Agent` set this way is no secret, so it is sent to every host.
 
 ## Timeouts
 
@@ -53,7 +53,7 @@ The `connectTimeout` method sets the maximum number of seconds to wait while try
 
 When crawling sites that require authentication, you can use the `basicAuth` or `token` methods.
 
-The `basicAuth` method configures HTTP Basic authentication for all requests.
+The `basicAuth` method configures HTTP Basic authentication for the requests to the crawled site.
 
 ```php
 use Spatie\Crawler\Crawler;
@@ -80,6 +80,21 @@ use Spatie\Crawler\Crawler;
 
 Crawler::create('https://example.com')
     ->token('your-api-token', 'Token')
+    ->start();
+```
+
+### Which hosts receive credentials
+
+The values of `headers`, `basicAuth`, `token` and `queryParameters` are only sent to the crawled site: the host of the start URL, plus the hosts that `matchWww()` and `includeSubdomains()` add. Pages on other hosts, whether a link or a redirect leads there, are requested without them. When the start URL uses `https`, they are not sent over plain `http` either, and the cookies passed to `cookies` are only sent over `https`.
+
+If your credentials are also meant for other hosts, name them with `sendCredentialsToHosts`.
+
+```php
+use Spatie\Crawler\Crawler;
+
+Crawler::create('https://example.com')
+    ->token('your-api-token')
+    ->sendCredentialsToHosts(['api.example.com', 'cdn.example.com'])
     ->start();
 ```
 
@@ -139,7 +154,7 @@ Cookies that are set by the crawled sites are kept for the duration of the crawl
 
 ## Query parameters
 
-You can append query parameters to every request the crawler makes using the `queryParameters` method. This is useful for passing API keys or other parameters that need to be present on every request.
+You can append query parameters to the requests for the crawled site using the `queryParameters` method. This is useful for passing API keys or other parameters that need to be present on every request to that site. They are added to the query string a URL already has.
 
 ```php
 use Spatie\Crawler\Crawler;
@@ -235,7 +250,7 @@ Crawler::create('https://example.com', [
 
 By default, the crawler follows redirects and tracks the redirect chain. This means that when a URL redirects to another location, the crawler will follow the redirect and use the final URL as the base for extracting links.
 
-A redirect is only followed when its target is within the crawl scope, just like a link to that URL would be: it must match an `alwaysCrawl()` pattern, or pass your crawl profile (for example `internalOnly()`) and not match a `neverCrawl()` pattern. A redirect that leaves the scope is not requested, so headers set with `headers()` are never sent to a host outside the scope. The redirecting URL is reported to `onFailed` / `crawlFailed` instead. If your site redirects between `example.com` and `www.example.com`, combine `internalOnly()` with `matchWww()`.
+A redirect is only followed when its target is within the crawl scope, just like a link to that URL would be: it must match an `alwaysCrawl()` pattern, or pass your crawl profile (for example `internalOnly()`) and not match a `neverCrawl()` pattern. A redirect that leaves the scope is not requested. The redirecting URL is reported to `onFailed` / `crawlFailed` instead. If your site redirects between `example.com` and `www.example.com`, combine `internalOnly()` with `matchWww()`.
 
 If you need to disable redirect following, you can pass custom client options:
 

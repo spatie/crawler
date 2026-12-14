@@ -11,33 +11,6 @@ use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\LimitedCookieJar;
 
-it('can set basic auth credentials', function () {
-    $crawler = Crawler::create('https://example.com')
-        ->basicAuth('user', 'secret');
-
-    $config = getClientConfig($crawler);
-
-    expect($config[RequestOptions::AUTH])->toBe(['user', 'secret']);
-});
-
-it('can set a bearer token', function () {
-    $crawler = Crawler::create('https://example.com')
-        ->token('my-token');
-
-    $config = getClientConfig($crawler);
-
-    expect($config[RequestOptions::HEADERS]['Authorization'])->toBe('Bearer my-token');
-});
-
-it('can set a token with a custom type', function () {
-    $crawler = Crawler::create('https://example.com')
-        ->token('my-token', 'Token');
-
-    $config = getClientConfig($crawler);
-
-    expect($config[RequestOptions::HEADERS]['Authorization'])->toBe('Token my-token');
-});
-
 it('can disable ssl verification', function () {
     $crawler = Crawler::create('https://example.com')
         ->withoutVerifying();
@@ -110,38 +83,15 @@ it('limits the cookies that are stored during a crawl', function () {
     expect($cookieJar->getCookieByName('home1'))->not->toBeNull();
 });
 
-it('can set query parameters', function () {
-    $crawler = Crawler::create('https://example.com')
-        ->queryParameters(['api_key' => 'xyz']);
-
-    $config = getClientConfig($crawler);
-
-    expect($config[RequestOptions::QUERY])->toBe(['api_key' => 'xyz']);
-});
-
-it('can merge query parameters across multiple calls', function () {
-    $crawler = Crawler::create('https://example.com')
-        ->queryParameters(['api_key' => 'xyz'])
-        ->queryParameters(['lang' => 'en']);
-
-    $config = getClientConfig($crawler);
-
-    expect($config[RequestOptions::QUERY])->toBe(['api_key' => 'xyz', 'lang' => 'en']);
-});
-
 it('can combine multiple request configuration methods', function () {
     $crawler = Crawler::create('https://example.com')
-        ->basicAuth('user', 'secret')
         ->withoutVerifying()
-        ->proxy('http://proxy:8080')
-        ->queryParameters(['key' => 'value']);
+        ->proxy('http://proxy:8080');
 
     $config = getClientConfig($crawler);
 
-    expect($config[RequestOptions::AUTH])->toBe(['user', 'secret']);
     expect($config[RequestOptions::VERIFY])->toBeFalse();
     expect($config[RequestOptions::PROXY])->toBe('http://proxy:8080');
-    expect($config[RequestOptions::QUERY])->toBe(['key' => 'value']);
 });
 
 it('can enable streaming responses', function () {
@@ -287,3 +237,104 @@ it('does not follow redirects when the client disables them', function (mixed $a
     'empty array' => [[]],
 ]);
 
+/** @return array<string, RequestInterface> the requests that were sent, by URL without query */
+function sentRequests(Crawler $crawler): array
+{
+    $history = new ArrayObject;
+
+    $crawler->ignoreRobots()->middleware(Middleware::history($history))->start();
+
+    $requests = [];
+
+    foreach ($history as $transaction) {
+        $uri = $transaction['request']->getUri();
+        $requests[(string) $uri->withQuery('')] = $transaction['request'];
+    }
+
+    return $requests;
+}
+
+it('sends credentials to the crawled site only', function () {
+    $requests = sentRequests(Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com/?api_key=xyz&lang=en' => '<a href="/page?id=1">Page</a><a href="https://other.com/">Other</a>',
+        ])
+        ->token('my-token')
+        ->headers(['X-Api-Key' => 'secret'])
+        ->queryParameters(['api_key' => 'xyz', 'lang' => 'en']));
+
+    $page = $requests['https://example.com/page'];
+    expect($page->getHeaderLine('Authorization'))->toBe('Bearer my-token');
+    expect($page->getHeaderLine('X-Api-Key'))->toBe('secret');
+    expect($page->getUri()->getQuery())->toBe('id=1&api_key=xyz&lang=en');
+
+    $other = $requests['https://other.com/'];
+    expect($other->hasHeader('Authorization'))->toBeFalse();
+    expect($other->hasHeader('X-Api-Key'))->toBeFalse();
+    expect($other->getUri()->getQuery())->toBe('');
+});
+
+it('can set basic auth credentials or a token with a custom type', function (Closure $configure, string $authorization) {
+    $requests = sentRequests($configure(Crawler::create('https://example.com')->fake(['https://example.com' => 'Home'])));
+
+    expect($requests['https://example.com/']->getHeaderLine('Authorization'))->toBe($authorization);
+})->with([
+    'basic auth' => [fn (Crawler $crawler) => $crawler->basicAuth('user', 'secret'), 'Basic '.base64_encode('user:secret')],
+    'token' => [fn (Crawler $crawler) => $crawler->token('my-token', 'Token'), 'Token my-token'],
+]);
+
+it('does not send credentials to another host through a redirect', function () {
+    $handler = new MockHandler([
+        new Response(302, ['Location' => 'https://other.com/landing']),
+        new Response(200, ['Content-Type' => 'text/html'], 'Other'),
+    ]);
+
+    $requests = sentRequests(Crawler::create('https://example.com/out', ['handler' => $handler])
+        ->basicAuth('user', 'secret')
+        ->headers(['X-Api-Key' => 'secret']));
+
+    expect($requests['https://example.com/out']->getHeaderLine('X-Api-Key'))->toBe('secret');
+    expect($requests['https://other.com/landing']->hasHeader('X-Api-Key'))->toBeFalse();
+    expect($requests['https://other.com/landing']->hasHeader('Authorization'))->toBeFalse();
+});
+
+it('does not send the credentials of an https crawl over http', function () {
+    $requests = sentRequests(Crawler::create('https://example.com')
+        ->fake(['https://example.com' => '<a href="http://example.com/plain">Plain</a>'])
+        ->token('my-token')
+        ->headers(['X-Api-Key' => 'secret']));
+
+    expect($requests['https://example.com/']->getHeaderLine('Authorization'))->toBe('Bearer my-token');
+    expect($requests['http://example.com/plain']->hasHeader('Authorization'))->toBeFalse();
+    expect($requests['http://example.com/plain']->hasHeader('X-Api-Key'))->toBeFalse();
+});
+
+it('marks the cookies of an https crawl as secure', function () {
+    $crawler = Crawler::create('https://example.com')->cookies(['session' => 'abc'], 'example.com');
+
+    $cookie = getClientConfig($crawler)[RequestOptions::COOKIES]->getCookieByName('session');
+
+    expect($cookie->getSecure())->toBeTrue();
+});
+
+it('sends credentials to the hosts that matchWww and sendCredentialsToHosts allow', function () {
+    $requests = sentRequests(Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<a href="https://www.example.com/">www</a><a href="https://API.example.org/">api</a><a href="https://other.com/">other</a>',
+        ])
+        ->matchWww()
+        ->sendCredentialsToHosts(['api.example.org'])
+        ->token('my-token'));
+
+    expect($requests['https://www.example.com/']->getHeaderLine('Authorization'))->toBe('Bearer my-token');
+    expect($requests['https://api.example.org/']->getHeaderLine('Authorization'))->toBe('Bearer my-token');
+    expect($requests['https://other.com/']->hasHeader('Authorization'))->toBeFalse();
+});
+
+it('sends a user agent set with headers to every host', function () {
+    $requests = sentRequests(Crawler::create('https://example.com')
+        ->fake(['https://example.com' => '<a href="https://other.com/">Other</a>'])
+        ->headers(['User-Agent' => 'MyBot']));
+
+    expect($requests['https://other.com/']->getHeaderLine('User-Agent'))->toBe('MyBot');
+});
