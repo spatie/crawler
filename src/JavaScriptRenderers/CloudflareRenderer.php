@@ -17,7 +17,7 @@ class CloudflareRenderer implements JavaScriptRenderer
             'json' => ['url' => $url],
         ]);
 
-        $data = json_decode((string) $response->getBody(), true);
+        $data = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
 
         return $data['content'] ?? '';
     }

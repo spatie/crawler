@@ -7,6 +7,7 @@ use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RedirectMiddleware;
+use JsonException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
 use Spatie\Crawler\Crawler;
@@ -56,9 +57,10 @@ class CrawlRequestFulfilled
         if ($renderer !== null) {
             try {
                 $body = $renderer->getRenderedHtml($crawlUrl->url);
-            } catch (ProcessFailedException $exception) {
+            } catch (ProcessFailedException|JsonException $exception) {
                 // ProcessFailedException comes from symfony/process, a transitive
-                // dependency through spatie/browsershot.
+                // dependency through spatie/browsershot. JsonException is thrown
+                // by the CloudflareRenderer when the response can't be decoded.
                 $request = new Request('GET', $crawlUrl->url);
                 $exception = new RequestException($exception->getMessage(), $request);
 

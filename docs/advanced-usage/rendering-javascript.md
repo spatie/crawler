@@ -37,6 +37,8 @@ Crawler::create('https://example.com')
 
 The `CloudflareRenderer` uses a Cloudflare Browser Rendering endpoint to render JavaScript. It sends a POST request with the URL and expects a JSON response containing a `content` field with the rendered HTML.
 
+When the response cannot be decoded as JSON, the URL is reported through your `crawlFailed` callback or observer instead of being treated as an empty page.
+
 ```php
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\JavaScriptRenderers\CloudflareRenderer;
