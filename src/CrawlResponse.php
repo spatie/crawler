@@ -13,6 +13,8 @@ class CrawlResponse
 {
     protected ?string $cachedBody = null;
 
+    protected ?string $cachedBodyCharset = null;
+
     protected ?DomCrawler $dom = null;
 
     protected ?TransferStatistics $cachedTransferStatistics = null;
@@ -47,9 +49,10 @@ class CrawlResponse
         return $this->cachedBody ??= (string) $this->response->getBody();
     }
 
-    public function setCachedBody(string $body): void
+    public function setCachedBody(string $body, ?string $charset = null): void
     {
         $this->cachedBody = $body;
+        $this->cachedBodyCharset = $charset;
     }
 
     public function header(string $name): ?string
@@ -66,7 +69,10 @@ class CrawlResponse
 
     public function dom(): DomCrawler
     {
-        return $this->dom ??= new SafeDomCrawler($this->body());
+        return $this->dom ??= DomCrawlerFactory::create(
+            $this->body(),
+            charset: $this->cachedBodyCharset ?? DomCrawlerFactory::charsetFromContentType($this->response->getHeaderLine('Content-Type')),
+        );
     }
 
     public function isSuccessful(): bool

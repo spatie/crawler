@@ -14,8 +14,9 @@ use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlerRobots;
 use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\CrawlUrl;
+use Spatie\Crawler\DomCrawlerFactory;
 use Spatie\Crawler\Enums\ResourceType;
-use Symfony\Component\Process\Exception\ProcessFailedException;
+use Spatie\Crawler\UrlParsers\LinkUrlParser;
 use Throwable;
 
 class CrawlRequestFulfilled
@@ -84,11 +85,23 @@ class CrawlRequestFulfilled
 
         $baseUrl = $this->getBaseUrl($response, $crawlUrl);
 
+        // A rendered page is the browser's DOM written out as UTF-8, whatever
+        // charset the response was sent in. Otherwise the header decides.
+        $charset = $renderer !== null
+            ? 'UTF-8'
+            : DomCrawlerFactory::charsetFromContentType($response->getHeaderLine('Content-Type'));
+
         $extractedUrls = [];
 
         if ($robots->mayFollow()) {
             try {
-                $extractedUrls = $this->crawler->getUrlParser()->extractUrls($body, $baseUrl);
+                $urlParser = $this->crawler->getUrlParser();
+
+                if ($urlParser instanceof LinkUrlParser) {
+                    $urlParser = $urlParser->withCharset($charset);
+                }
+
+                $extractedUrls = $urlParser->extractUrls($body, $baseUrl);
             } catch (Throwable $throwable) {
                 // Anything thrown here would leave the request pool and abort the
                 // whole crawl, so an unparseable body only fails its own URL.
@@ -102,7 +115,7 @@ class CrawlRequestFulfilled
             }
         }
 
-        $crawlResponse = $this->createCrawlResponse($response, $crawlUrl, $body);
+        $crawlResponse = $this->createCrawlResponse($response, $crawlUrl, $body, $charset);
 
         if ($robots->mayIndex()) {
             $this->crawler->recordCrawled();
@@ -154,7 +167,7 @@ class CrawlRequestFulfilled
         }
     }
 
-    protected function createCrawlResponse(ResponseInterface $response, CrawlUrl $crawlUrl, string $body): CrawlResponse
+    protected function createCrawlResponse(ResponseInterface $response, CrawlUrl $crawlUrl, string $body, ?string $charset = null): CrawlResponse
     {
         $crawlResponse = new CrawlResponse(
             $response,
@@ -164,7 +177,7 @@ class CrawlRequestFulfilled
             $crawlUrl->resourceType ?? ResourceType::Link,
             $this->crawler->getTransferStats($crawlUrl->url),
         );
-        $crawlResponse->setCachedBody($body);
+        $crawlResponse->setCachedBody($body, $charset);
 
         return $crawlResponse;
     }
