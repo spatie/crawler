@@ -5,9 +5,11 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\RequestOptions;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\Exceptions\MissingJavaScriptRenderer;
+use Spatie\Crawler\JavaScriptRenderers\CloudflareRenderer;
 use Spatie\Crawler\JavaScriptRenderers\JavaScriptRenderer;
 
 it('can use a custom javascript renderer', function () {
@@ -104,3 +106,12 @@ it('reports a page that fails to render as failed and continues crawling', funct
     'runtime exception' => [fn () => new RuntimeException('The process exceeded the timeout')],
     'type error' => [fn () => new TypeError('Return value must be of type string, array returned')],
 ]);
+
+it('uses timeouts for the default cloudflare renderer client', function () {
+    $renderer = new CloudflareRenderer('https://renderer.test/render');
+
+    $config = invade($renderer)->client->getConfig();
+
+    expect($config[RequestOptions::CONNECT_TIMEOUT])->toBe(10);
+    expect($config[RequestOptions::TIMEOUT])->toBe(30);
+});

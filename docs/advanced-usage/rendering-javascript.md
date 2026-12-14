@@ -48,7 +48,9 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
-You can also pass a custom Guzzle client to the renderer:
+By default, the renderer waits up to 30 seconds for the endpoint to respond. When the endpoint times out or responds with an error, the URL is reported as failed and the crawl continues.
+
+You can also pass a custom Guzzle client to the renderer. It replaces the default client, so make sure to give it a timeout:
 
 ```php
 use GuzzleHttp\Client;
