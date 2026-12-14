@@ -30,6 +30,8 @@ class LimitedCookieJar extends CookieJar
 
     protected bool $extractingCookies = false;
 
+    protected string $requestHost = '';
+
     public function extractCookies(RequestInterface $request, ResponseInterface $response): void
     {
         $setCookieHeaders = $response->getHeader('Set-Cookie');
@@ -42,6 +44,7 @@ class LimitedCookieJar extends CookieJar
         }
 
         $this->extractingCookies = true;
+        $this->requestHost = strtolower($request->getUri()->getHost());
 
         try {
             parent::extractCookies($request, $response);
@@ -60,6 +63,10 @@ class LimitedCookieJar extends CookieJar
         $cookie = new SetCookie(array_intersect_key($cookie->toArray(), array_flip(static::ATTRIBUTES)));
 
         if (strlen((string) $cookie) > static::MAX_COOKIE_LENGTH) {
+            return false;
+        }
+
+        if ($this->isForPublicSuffix($cookie)) {
             return false;
         }
 
@@ -92,6 +99,32 @@ class LimitedCookieJar extends CookieJar
 
         return $cookiesOfDomain < static::MAX_COOKIES_PER_DOMAIN
             && $this->count() < static::MAX_COOKIES;
+    }
+
+    /**
+     * Browsers refuse a cookie whose Domain is a public suffix, such as `com`, because
+     * it would be sent to every site under it. Guzzle does not, and here every
+     * crawled site shares one jar, so any site could plant cookies for all others.
+     * Without the full public suffix list, a single label and the common
+     * `co.uk`-style second levels are refused. A host can still set its own cookies.
+     */
+    protected function isForPublicSuffix(SetCookie $cookie): bool
+    {
+        $domain = strtolower(ltrim((string) $cookie->getDomain(), '.'));
+
+        if ($domain === $this->requestHost) {
+            return false;
+        }
+
+        $labels = explode('.', $domain);
+
+        if (count($labels) === 1) {
+            return true;
+        }
+
+        return count($labels) === 2
+            && strlen($labels[1]) === 2
+            && in_array($labels[0], ['ac', 'co', 'com', 'edu', 'gov', 'net', 'org', 'or', 'ne', 'go'], true);
     }
 
     protected function isHostOnly(SetCookie $cookie): bool

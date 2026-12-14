@@ -153,3 +153,27 @@ it('does not limit the cookies the application sets', function () {
 
     expect($cookieJar)->toHaveCount(61);
 });
+
+it('does not store a cookie for a public suffix', function (string $url, string $domain) {
+    $cookieJar = new LimitedCookieJar;
+
+    extractCookies($cookieJar, $url, ["session=planted; Domain={$domain}; Path=/"]);
+
+    expect($cookieJar)->toHaveCount(0);
+})->with([
+    'top-level domain' => ['https://attacker.com/', 'com'],
+    'dotted top-level domain' => ['https://attacker.com/', '.com'],
+    'second-level public suffix' => ['https://attacker.co.uk/', 'co.uk'],
+]);
+
+it('stores a cookie for a parent domain of the host or for a single-label host', function (string $url, string $domain) {
+    $cookieJar = new LimitedCookieJar;
+
+    extractCookies($cookieJar, $url, ["session=abc; Domain={$domain}; Path=/"]);
+
+    expect($cookieJar)->toHaveCount(1);
+})->with([
+    'parent domain' => ['https://login.corp.test/', 'corp.test'],
+    'parent under a public suffix' => ['https://login.example.co.uk/', 'example.co.uk'],
+    'single-label host' => ['http://localhost/', 'localhost'],
+]);
