@@ -143,7 +143,14 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $domCrawler->filterXpath('//meta[@property="og:image" or @property="twitter:image"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+        // The property is compared here and not in the XPath expression: DomCrawler takes
+        // "og:" and "twitter:" for namespace prefixes and looks them up on every element,
+        // which takes very long on an XML page with many namespace declarations.
+        $domCrawler->filterXpath('//meta[@property]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+            if (! in_array($node->attr('property'), ['og:image', 'twitter:image'], true)) {
+                return;
+            }
+
             $content = $node->attr('content');
 
             if ($content) {

@@ -281,3 +281,41 @@ it('extracts the urls of the different elements of a resource type in document o
         ['https://example.com/1.png', 'https://example.com/2.png'],
     ],
 ]);
+
+it('only extracts open graph images from og:image and twitter:image meta tags', function () {
+    $parser = new LinkUrlParser(resourceTypes: [ResourceType::OpenGraphImage]);
+
+    $html = '<html><head>'
+        .'<meta property="og:title" content="/title.jpg">'
+        .'<meta property="og:image" content="/og.jpg">'
+        .'<meta name="twitter:image" content="/name.jpg">'
+        .'<meta property="twitter:image" content="/twitter.jpg">'
+        .'<meta property="og:image:width" content="/width.jpg">'
+        .'</head><body></body></html>';
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    expect(array_map(fn ($u) => $u->url, $urls))->toBe([
+        'https://example.com/og.jpg',
+        'https://example.com/twitter.jpg',
+    ]);
+});
+
+it('does not search the namespaces of an xml page when extracting open graph images', function () {
+    $parser = new LinkUrlParser(resourceTypes: [ResourceType::OpenGraphImage]);
+
+    $namespaces = implode(' ', array_map(fn (int $i) => "xmlns:n{$i}=\"u\"", range(1, 1000)));
+    $xml = '<?xml version="1.0"?><html '.$namespaces.'>'
+        .'<meta property="og:image" content="/og.jpg"/>'
+        .str_repeat('<b/>', 1000)
+        .'</html>';
+
+    $start = microtime(true);
+    $urls = $parser->extractUrls($xml, 'https://example.com');
+    $elapsed = microtime(true) - $start;
+
+    expect($urls)->toHaveCount(1);
+    expect($urls[0]->url)->toBe('https://example.com/og.jpg');
+
+    // Takes several seconds when every element is searched for the "og" and "twitter" prefixes
+    expect($elapsed)->toBeLessThan(1.0);
+});
