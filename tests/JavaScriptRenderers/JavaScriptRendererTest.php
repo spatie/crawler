@@ -11,6 +11,7 @@ use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\Exceptions\MissingJavaScriptRenderer;
 use Spatie\Crawler\JavaScriptRenderers\CloudflareRenderer;
 use Spatie\Crawler\JavaScriptRenderers\JavaScriptRenderer;
+use GuzzleHttp\Handler\MockHandler;
 
 it('can use a custom javascript renderer', function () {
     $renderer = new class implements JavaScriptRenderer
@@ -148,4 +149,46 @@ it('uses timeouts for the default cloudflare renderer client', function () {
 
     expect($config[RequestOptions::CONNECT_TIMEOUT])->toBe(10);
     expect($config[RequestOptions::TIMEOUT])->toBe(30);
+});
+
+it('does not render a redirect that was not followed', function () {
+    $renderer = new class implements JavaScriptRenderer
+    {
+        /** @var array<int, string> */
+        public array $renderedUrls = [];
+
+        public function getRenderedHtml(string $url): string
+        {
+            $this->renderedUrls[] = $url;
+
+            // A browser follows the redirect and returns the page it ends up on.
+            return str_ends_with($url, '/out')
+                ? '<html><body><a href="/other-site-link">Other site</a></body></html>'
+                : '<html><body><a href="/out">Out</a></body></html>';
+        }
+    };
+
+    // Guzzle's MockHandler is used instead of fake(), because the fake
+    // handler resolves redirects itself.
+    $handler = new MockHandler([
+        new Response(200, ['Content-Type' => 'text/html'], '<html><body>No JS</body></html>'),
+        new Response(302, ['Content-Type' => 'text/html', 'Location' => 'https://other.com/page'], '<html><body>Redirecting</body></html>'),
+    ]);
+
+    $crawled = [];
+
+    Crawler::create('https://example.com', ['handler' => $handler, RequestOptions::ALLOW_REDIRECTS => false])
+        ->ignoreRobots()
+        ->internalOnly()
+        ->executeJavaScript($renderer)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[$url] = [$response->status(), $response->body()];
+        })
+        ->start();
+
+    expect($renderer->renderedUrls)->toBe(['https://example.com/']);
+    expect($crawled)->toBe([
+        'https://example.com/' => [200, '<html><body><a href="/out">Out</a></body></html>'],
+        'https://example.com/out' => [302, '<html><body>Redirecting</body></html>'],
+    ]);
 });

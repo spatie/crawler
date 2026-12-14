@@ -15,6 +15,8 @@ Crawler::create('https://example.com')
 
 When called without arguments, the crawler will use `BrowsershotRenderer` which requires [spatie/browsershot](https://github.com/spatie/browsershot) to be installed. If Browsershot is not installed, an exception will be thrown.
 
+Redirect responses are never rendered. When you have [disabled redirects](/docs/crawler/v9/configuring-the-crawler/configuring-requests#redirects) in the Guzzle client options, a browser would still follow them, so the crawler reports the redirect response as it was received.
+
 ## Configuring Browsershot
 
 To customize Browsershot, pass a configured instance to `BrowsershotRenderer`:

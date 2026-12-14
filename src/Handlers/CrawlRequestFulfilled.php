@@ -54,7 +54,11 @@ class CrawlRequestFulfilled
 
         $renderer = $this->crawler->getJavaScriptRenderer();
 
-        if ($renderer !== null) {
+        // A redirect that reaches this handler was deliberately not followed. A
+        // browser would follow it anyway, also to a URL outside the crawl scope.
+        $isRedirect = $response->getStatusCode() >= 300 && $response->getStatusCode() < 400;
+
+        if ($renderer !== null && ! $isRedirect) {
             try {
                 // Render the URI that was requested, not the raw link. A browser reads
                 // `\` as `/`, so it would load `http://other-host\@host/` from `other-host`.
