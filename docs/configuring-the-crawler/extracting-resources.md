@@ -91,6 +91,8 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
+Malformed URLs are never requested, so they are not included in the result of `foundUrls()`.
+
 ## Resource types in collected URLs
 
 When using `foundUrls()`, each `CrawledUrl` includes the resource type:
