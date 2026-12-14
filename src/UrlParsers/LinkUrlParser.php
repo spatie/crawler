@@ -67,7 +67,9 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $links = $domCrawler->filterXpath('//a | //link[@rel="next" or @rel="prev"] | //link[@hreflang]')->links();
+        // A single step instead of a union: libxml merges and sorts the node sets
+        // of a union in quadratic time
+        $links = $domCrawler->filterXpath('//*[self::a or self::link[@rel="next" or @rel="prev" or @hreflang]]')->links();
 
         foreach ($links as $link) {
             $urls[] = $this->processLink($link, $baseUrl);
@@ -101,7 +103,7 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $domCrawler->filterXpath('//script[@src] | //link[@rel="modulepreload"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+        $domCrawler->filterXpath('//*[self::script[@src] or self::link[@rel="modulepreload"]]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
             $src = $node->attr('src') ?: $node->attr('href');
 
             if ($src) {
@@ -121,7 +123,7 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $domCrawler->filterXpath('//link[@rel="stylesheet"] | //link[@type="text/css"] | //link[@as="style"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+        $domCrawler->filterXpath('//link[@rel="stylesheet" or @type="text/css" or @as="style"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
             $href = $node->attr('href');
 
             if ($href) {
@@ -141,7 +143,7 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $domCrawler->filterXpath('//meta[@property="og:image"] | //meta[@property="twitter:image"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+        $domCrawler->filterXpath('//meta[@property="og:image" or @property="twitter:image"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
             $content = $node->attr('content');
 
             if ($content) {

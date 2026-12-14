@@ -18,7 +18,9 @@ class SitemapUrlParser implements UrlParser
         $urls = [];
         $seen = [];
 
-        $locXPath = '//*[local-name()="url" or local-name()="sitemap"]/*[local-name()="loc"]';
+        // A single step, so that libxml finds the elements in document order. It has to
+        // sort the result of `url/loc` when `<url>` elements are nested, in quadratic time.
+        $locXPath = '//*[local-name()="loc"][parent::*[local-name()="url" or local-name()="sitemap"]]';
 
         $domCrawler->filterXPath($locXPath)->each(function (DomCrawler $node) use (&$urls, &$seen) {
             $url = trim($node->text());

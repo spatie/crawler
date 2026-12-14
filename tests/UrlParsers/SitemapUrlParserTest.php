@@ -78,3 +78,25 @@ it('should mark urls that cannot be turned into a request as malformed', functio
     expect($urls[1]->url)->toBe('https://example.com/link1');
     expect($urls[1]->isMalformed())->toBeFalse();
 });
+
+it('should extract urls from nested url elements in document order', function () {
+    $sitemap = '<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+   <url>
+       <loc>https://example.com/link1</loc>
+       <url><loc>https://example.com/link2</loc></url>
+       <loc>https://example.com/link3</loc>
+       <sitemap><loc>https://example.com/link4</loc></sitemap>
+   </url>
+   <loc>https://example.com/not-in-a-url</loc>
+</urlset>';
+
+    $urls = (new SitemapUrlParser)->extractUrls($sitemap, 'https://example.com/sitemap.xml');
+
+    expect(array_map(fn ($url) => $url->url, $urls))->toBe([
+        'https://example.com/link1',
+        'https://example.com/link2',
+        'https://example.com/link3',
+        'https://example.com/link4',
+    ]);
+});

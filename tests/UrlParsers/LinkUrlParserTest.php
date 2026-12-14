@@ -252,3 +252,32 @@ it('limits the link text of malformed links', function () {
     expect($urls[0]->isMalformed())->toBeTrue();
     expect(strlen($urls[0]->linkText))->toBe(4000);
 });
+
+it('extracts the urls of the different elements of a resource type in document order', function (ResourceType $resourceType, string $html, array $expectedUrls) {
+    $parser = new LinkUrlParser(resourceTypes: [$resourceType]);
+
+    $urls = $parser->extractUrls("<html><head></head><body>{$html}</body></html>", 'https://example.com');
+
+    expect(array_map(fn ($url) => $url->url, $urls))->toBe($expectedUrls);
+})->with([
+    'links' => [
+        ResourceType::Link,
+        '<link rel="prev" href="/1"><a href="/2">two</a><link hreflang="en" href="/3"><link rel="stylesheet" href="/style.css"><a href="/4">four</a><link rel="next" hreflang="en" href="/5">',
+        ['https://example.com/1', 'https://example.com/2', 'https://example.com/3', 'https://example.com/4', 'https://example.com/5'],
+    ],
+    'scripts' => [
+        ResourceType::Script,
+        '<link rel="modulepreload" href="/1.js"><script src="/2.js"></script><script>inline()</script><link rel="modulepreload" href="/3.js">',
+        ['https://example.com/1.js', 'https://example.com/2.js', 'https://example.com/3.js'],
+    ],
+    'stylesheets' => [
+        ResourceType::Stylesheet,
+        '<link as="style" href="/1.css"><link rel="stylesheet" type="text/css" href="/2.css"><link rel="next" href="/next"><link type="text/css" href="/3.css"><link rel="stylesheet" href="/4.css">',
+        ['https://example.com/1.css', 'https://example.com/2.css', 'https://example.com/3.css', 'https://example.com/4.css'],
+    ],
+    'open graph images' => [
+        ResourceType::OpenGraphImage,
+        '<meta property="twitter:image" content="/1.png"><meta property="og:title" content="Title"><meta property="og:image" content="/2.png">',
+        ['https://example.com/1.png', 'https://example.com/2.png'],
+    ],
+]);
