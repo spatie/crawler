@@ -118,7 +118,18 @@ class ArrayCrawlQueue implements CrawlQueue
             $query = null;
         }
 
-        $normalized = $scheme.'://'.$host;
+        $userInfo = $parsed['user'] ?? '';
+        if (isset($parsed['pass'])) {
+            $userInfo .= ':'.$parsed['pass'];
+        }
+
+        $normalized = $scheme.'://';
+
+        if ($userInfo !== '') {
+            $normalized .= $userInfo.'@';
+        }
+
+        $normalized .= $host;
 
         if ($port !== null) {
             $normalized .= ':'.$port;

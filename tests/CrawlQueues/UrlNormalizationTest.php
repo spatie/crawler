@@ -68,6 +68,21 @@ it('strips fragments', function () {
     expect($this->crawlQueue->has('https://example.com/page'))->toBeTrue();
 });
 
+it('treats urls with different user info as different urls', function () {
+    $this->crawlQueue->add(new CrawlUrl('https://user:secret@example.com/page'));
+
+    expect($this->crawlQueue->has('https://user:secret@Example.com:443/page/'))->toBeTrue();
+    expect($this->crawlQueue->has('https://example.com/page'))->toBeFalse();
+    expect($this->crawlQueue->has('https://user@example.com/page'))->toBeFalse();
+    expect($this->crawlQueue->has('https://other:secret@example.com/page'))->toBeFalse();
+});
+
+it('ignores empty user info', function () {
+    $this->crawlQueue->add(new CrawlUrl('https://@example.com/page'));
+
+    expect($this->crawlQueue->has('https://example.com/page'))->toBeTrue();
+});
+
 it('deduplicates urls that normalize to the same value', function () {
     $this->crawlQueue->add(new CrawlUrl('https://Example.com/page'));
     $this->crawlQueue->add(new CrawlUrl('https://example.com/page/'));

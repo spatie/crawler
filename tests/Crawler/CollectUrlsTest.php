@@ -98,6 +98,21 @@ it('can collect urls with internalOnly', function () {
     expect($collectedUrls)->not->toContain('https://other.com');
 });
 
+it('does not let a link with user info hide the same url without user info', function () {
+    $urls = Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<html><body><a href="https://nobody:x@example.com/page">Comment</a><a href="/page">Page</a></body></html>',
+            'https://example.com/page' => '<html><body><a href="/page/child">Child</a></body></html>',
+            'https://example.com/page/child' => '<html><body>Child</body></html>',
+        ])
+        ->ignoreRobots()
+        ->internalOnly()
+        ->foundUrls();
+
+    expect(findUrl($urls, 'https://example.com/page')?->status)->toBe(200);
+    expect(findUrl($urls, 'https://example.com/page/child')?->status)->toBe(200);
+});
+
 function findUrl(array $urls, string $targetUrl): ?CrawledUrl
 {
     foreach ($urls as $url) {

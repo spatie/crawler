@@ -125,7 +125,7 @@ class CrawlRequestFulfilled
             }
 
             $this->crawler->addToCrawlQueue(new CrawlUrl(
-                url: $extractedUrl->url,
+                url: $this->removeForeignUserInfo($extractedUrl->url, $crawlUrl->url),
                 foundOnUrl: $baseUrl,
                 linkText: $extractedUrl->linkText,
                 depth: $newDepth,
@@ -158,6 +158,24 @@ class CrawlRequestFulfilled
         }
 
         return end($redirectHistory);
+    }
+
+    /**
+     * Credentials in a link come from the page content, not from the caller. They
+     * are only kept when the page itself was requested with the same credentials.
+     */
+    protected function removeForeignUserInfo(string $url, string $pageUrl): string
+    {
+        $userInfo = '#^https?://\K[^/?\#]*@#i';
+
+        preg_match($userInfo, $url, $urlMatch);
+        preg_match($userInfo, $pageUrl, $pageMatch);
+
+        if ($urlMatch === $pageMatch) {
+            return $url;
+        }
+
+        return preg_replace($userInfo, '', $url) ?? $url;
     }
 
     protected function getBody(ResponseInterface $response): string

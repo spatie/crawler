@@ -17,6 +17,8 @@ The following normalizations are applied (per RFC 3986):
 - Removing empty query strings
 - Stripping URL fragments
 
+User info (`user:password@`) is kept in the deduplication key, because it changes the request that is sent. `https://user:secret@example.com/page` and `https://example.com/page` are treated as different URLs.
+
 The original URL is preserved on the `CrawlUrl` object and used for HTTP requests and observer notifications. Only the internal deduplication key uses the normalized form.
 
 If you implement a custom crawl queue, consider applying similar normalizations to avoid crawling duplicate URLs.

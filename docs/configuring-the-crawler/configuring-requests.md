@@ -83,6 +83,8 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
+Credentials in a link found on a crawled page (`https://user:password@example.com/page`) are not used. The link is crawled without them, unless the page it was found on was requested with the same credentials, as happens when the start URL contains them.
+
 ## SSL verification
 
 When crawling sites with self-signed or invalid SSL certificates (for example, a staging environment), you can disable certificate verification using the `withoutVerifying` method.
