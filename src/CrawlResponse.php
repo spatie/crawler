@@ -66,7 +66,7 @@ class CrawlResponse
 
     public function dom(): DomCrawler
     {
-        return $this->dom ??= new DomCrawler($this->body());
+        return $this->dom ??= new SafeDomCrawler($this->body());
     }
 
     public function isSuccessful(): bool

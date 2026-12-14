@@ -206,10 +206,10 @@ it('collects the text of all descendants of a link', function () {
     expect($urls[0]->linkText)->toBe('Hello big world & more');
 });
 
-it('keeps the text of xml entities in link text', function () {
+it('keeps the text of child elements and cdata in xml link text', function () {
     $parser = new LinkUrlParser;
 
-    $xml = '<?xml version="1.0"?><!DOCTYPE root [<!ENTITY first "one <b>two</b>"><!ENTITY second "three">]><root><a href="https://example.com/page">&first; <![CDATA[<cdata>]]></a></root>';
+    $xml = '<?xml version="1.0"?><root><a href="https://example.com/page">one <b>two</b> <![CDATA[<cdata>]]></a></root>';
     $urls = $parser->extractUrls($xml, 'https://example.com');
 
     expect($urls[0]->linkText)->toBe('one two <cdata>');
@@ -336,4 +336,25 @@ it('extracts urls with colliding array key hashes as fast as other urls', functi
     expect($count)->toBe(30_000);
     expect($collidingCount)->toBe(30_000);
     expect($collidingSeconds)->toBeLessThan($seconds * 5);
+});
+
+it('extracts links from an xhtml page with a doctype', function () {
+    $html = '<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="/link1">Link 1</a></body></html>';
+
+    $urls = (new LinkUrlParser)->extractUrls($html, 'https://example.com');
+
+    expect($urls)->toHaveCount(1);
+    expect($urls[0]->url)->toBe('https://example.com/link1');
+});
+
+it('does not parse an xml page that has an internal dtd subset', function () {
+    $html = '<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html [<!ENTITY path "link1">]>
+<html><body><a href="/&path;">Link 1</a></body></html>';
+
+    $urls = (new LinkUrlParser)->extractUrls($html, 'https://example.com');
+
+    expect($urls)->toBeEmpty();
 });

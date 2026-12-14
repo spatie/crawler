@@ -10,6 +10,7 @@ use GuzzleHttp\Psr7\UriResolver;
 use InvalidArgumentException;
 use Spatie\Crawler\Enums\ResourceType;
 use Spatie\Crawler\ExtractedUrl;
+use Spatie\Crawler\SafeDomCrawler;
 use Symfony\Component\DomCrawler\Crawler as DomCrawler;
 use Symfony\Component\DomCrawler\Link;
 
@@ -29,7 +30,7 @@ class LinkUrlParser implements UrlParser
     /** @return array<int, ExtractedUrl> */
     public function extractUrls(string $html, string $baseUrl): array
     {
-        $domCrawler = new DomCrawler($html, $baseUrl);
+        $domCrawler = new SafeDomCrawler($html, $baseUrl);
 
         $resourceBaseUrl = $this->resolveBaseHref($domCrawler, $baseUrl);
 

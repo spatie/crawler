@@ -118,3 +118,28 @@ it('extracts urls with colliding array key hashes as fast as other urls', functi
     expect($collidingCount)->toBe(30_000);
     expect($collidingSeconds)->toBeLessThan($seconds * 5);
 });
+
+it('should not parse a sitemap that has an internal dtd subset', function () {
+    $sitemap = '<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE urlset [<!ENTITY host "example.com">]>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+   <url><loc>https://&host;/link1</loc></url>
+</urlset>';
+
+    $urls = (new SitemapUrlParser)->extractUrls($sitemap, 'https://example.com/sitemap.xml');
+
+    expect($urls)->toBeEmpty();
+});
+
+it('should parse a sitemap with a doctype that has no internal subset', function () {
+    $sitemap = '<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE urlset SYSTEM "https://example.com/sitemap.dtd">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+   <url><loc>https://example.com/link1</loc></url>
+</urlset>';
+
+    $urls = (new SitemapUrlParser)->extractUrls($sitemap, 'https://example.com/sitemap.xml');
+
+    expect($urls)->toHaveCount(1);
+    expect($urls[0]->url)->toBe('https://example.com/link1');
+});
