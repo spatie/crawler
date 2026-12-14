@@ -537,12 +537,25 @@ class Crawler
 
     protected function getCrawlRequests(): Generator
     {
+        $depthOfThisPool = null;
+
         while (
             $this->shouldStop === false &&
             $this->reachedCrawlLimits() === false &&
             $this->reachedTimeLimits() === false &&
             $crawlUrl = $this->crawlQueue->getPendingUrl()
         ) {
+            // A URL keeps the depth of the first page that links to it. With a depth
+            // limit that must be its shortest path, so a deeper request may only start
+            // once every shallower one has been handled and its links are in the queue.
+            if ($this->maximumDepth !== null) {
+                $depthOfThisPool ??= $crawlUrl->depth;
+
+                if ($crawlUrl->depth > $depthOfThisPool) {
+                    break;
+                }
+            }
+
             if ($this->shouldStopCallback !== null && ($this->shouldStopCallback)($this)) {
                 $this->shouldStop = true;
 

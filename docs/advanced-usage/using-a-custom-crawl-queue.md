@@ -51,6 +51,8 @@ interface CrawlQueue
 
 The `getUrlCount()` and `getPendingUrlCount()` methods are used by the `CrawlProgress` object to report queue statistics. See [tracking progress](/docs/crawler/v9/basic-usage/tracking-progress) for details.
 
+The `getPendingUrl()` method should return the pending URLs in the order they were added, like `ArrayCrawlQueue` does. The [depth limit](/docs/crawler/v9/configuring-the-crawler/setting-crawl-limits) relies on this order to crawl a site one depth at a time.
+
 Here are some queue implementations:
 
 - [ArrayCrawlQueue](https://github.com/spatie/crawler/blob/main/src/CrawlQueues/ArrayCrawlQueue.php) (built in, in memory)

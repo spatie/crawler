@@ -2,6 +2,10 @@
 
 namespace Spatie\Crawler\Test;
 
+use GuzzleHttp\Promise\Promise;
+use GuzzleHttp\Promise\Utils;
+use GuzzleHttp\Psr7\Response;
+use Psr\Http\Message\RequestInterface;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlProfiles\CrawlInternalUrls;
 use Spatie\Crawler\CrawlProfiles\CrawlProfile;
@@ -418,6 +422,61 @@ it('will crawl to specified depth', function () {
         ['url' => 'https://example.com/dir/link5'],
         ['url' => 'https://example.com/dir/subdir/link5'],
     ])->each->notToBeCrawled();
+});
+
+it('crawls every page within the specified depth when a shallower page responds late', function () {
+    $pages = [
+        'https://example.com/' => '<a href="/slow">Slow</a><a href="/fast">Fast</a>',
+        'https://example.com/slow' => '<a href="/target">Target</a>',
+        'https://example.com/fast' => '<a href="/fast/detour">Detour</a>',
+        'https://example.com/fast/detour' => '<a href="/target">Target</a>',
+        'https://example.com/target' => '<a href="/target/child">Child</a>',
+        'https://example.com/target/child' => 'Three links away from the start URL',
+    ];
+
+    $requestsInFlight = [];
+
+    // Responds to the requests in flight one at a time, and to /slow only
+    // when it is the last one left.
+    $handler = function (RequestInterface $request) use ($pages, &$requestsInFlight) {
+        $url = (string) $request->getUri();
+
+        return $requestsInFlight[$url] = new Promise(function () use ($pages, &$requestsInFlight, $url) {
+            while (isset($requestsInFlight[$url])) {
+                $fastUrls = array_diff(array_keys($requestsInFlight), ['https://example.com/slow']);
+                $respondingUrl = reset($fastUrls) ?: 'https://example.com/slow';
+
+                $promise = $requestsInFlight[$respondingUrl];
+                unset($requestsInFlight[$respondingUrl]);
+
+                $promise->resolve(new Response(200, ['Content-Type' => 'text/html'], $pages[$respondingUrl]));
+
+                Utils::queue()->run();
+            }
+        });
+    };
+
+    $depths = [];
+
+    Crawler::create('https://example.com', ['handler' => $handler])
+        ->ignoreRobots()
+        ->concurrency(2)
+        ->depth(3)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$depths) {
+            $depths[$url] = $response->depth();
+        })
+        ->start();
+
+    ksort($depths);
+
+    expect($depths)->toBe([
+        'https://example.com/' => 0,
+        'https://example.com/fast' => 1,
+        'https://example.com/fast/detour' => 2,
+        'https://example.com/slow' => 1,
+        'https://example.com/target' => 2,
+        'https://example.com/target/child' => 3,
+    ]);
 });
 
 test('profile crawls a domain and its subdomains', function () {
