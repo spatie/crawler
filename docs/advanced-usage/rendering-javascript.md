@@ -114,3 +114,10 @@ $crawler = Crawler::create('https://example.com')
 
 $crawler->doNotExecuteJavaScript();
 ```
+
+## Where rendering ends up
+
+The renderer loads each page on its own, so a redirect or a script can take it to another page than the one the crawler requested. The built-in renderers report the URL their rendering ended at. When that URL is outside the crawl scope, for example on another host while you use `internalOnly()`, the page is reported through your `crawlFailed` callback or observer instead of being crawled. Links on a rendered page are resolved against that URL.
+
+Your own renderer can do the same by implementing `Spatie\Crawler\JavaScriptRenderers\ReportsFinalUrl`, which adds a `getFinalUrl()` method next to `getRenderedHtml()`. The `CloudflareRenderer` reads the final URL from a `url` field in the endpoint's JSON response, when the endpoint sends one.
+

@@ -16,6 +16,7 @@ use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\CrawlUrl;
 use Spatie\Crawler\DomCrawlerFactory;
 use Spatie\Crawler\Enums\ResourceType;
+use Spatie\Crawler\JavaScriptRenderers\ReportsFinalUrl;
 use Spatie\Crawler\UrlParsers\LinkUrlParser;
 use Throwable;
 
@@ -60,6 +61,8 @@ class CrawlRequestFulfilled
         // browser would follow it anyway, also to a URL outside the crawl scope.
         $isRedirect = $response->getStatusCode() >= 300 && $response->getStatusCode() < 400;
 
+        $renderedUrl = null;
+
         if ($renderer !== null && ! $isRedirect) {
             try {
                 // Render the URI that was requested, not the raw link. A browser reads
@@ -78,12 +81,32 @@ class CrawlRequestFulfilled
                 return;
             }
 
+            $finalUrl = $renderer instanceof ReportsFinalUrl ? $renderer->getFinalUrl() : null;
+
+            if ($finalUrl !== null) {
+                $renderedUrl = explode('#', $finalUrl, 2)[0];
+            }
+
+            // The renderer loads the URL on its own, so a redirect or a script can take
+            // it to a page that the crawler itself would not have requested. Such a
+            // page is held to the same scope as a redirect the crawler follows.
+            if ($renderedUrl !== null && ! $this->mayCrawlRenderedUrl($renderedUrl)) {
+                $request = new Request('GET', $crawlUrl->url);
+                $exception = new RequestException("Rendering ended outside of the crawl scope at `{$renderedUrl}`", $request);
+
+                $this->crawler->recordFailed();
+                $this->crawler->getCrawlObservers()->crawlFailed($crawlUrl, $exception, $this->crawler->getCrawlProgress());
+
+                return;
+            }
+
             $body = substr($body, 0, $this->crawler->getMaximumResponseSize());
 
             $response = $response->withBody(Utils::streamFor($body));
         }
 
-        $baseUrl = $this->getBaseUrl($response, $crawlUrl);
+        // Links on a rendered page are relative to where the renderer ended up
+        $baseUrl = $renderedUrl ?? $this->getBaseUrl($response, $crawlUrl);
 
         // A rendered page is the browser's DOM written out as UTF-8, whatever
         // charset the response was sent in. Otherwise the header decides.
@@ -180,6 +203,15 @@ class CrawlRequestFulfilled
         $crawlResponse->setCachedBody($body, $charset);
 
         return $crawlResponse;
+    }
+
+    protected function mayCrawlRenderedUrl(string $url): bool
+    {
+        if (! in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+            return false;
+        }
+
+        return $this->crawler->isInCrawlScope($url);
     }
 
     protected function getBaseUrl(ResponseInterface $response, CrawlUrl $crawlUrl): string

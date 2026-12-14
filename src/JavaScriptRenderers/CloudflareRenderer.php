@@ -6,8 +6,10 @@ use GuzzleHttp\Client;
 use GuzzleHttp\RequestOptions;
 use RuntimeException;
 
-class CloudflareRenderer implements JavaScriptRenderer
+class CloudflareRenderer implements ReportsFinalUrl
 {
+    protected ?string $finalUrl = null;
+
     public function __construct(
         protected string $endpoint,
         protected Client $client = new Client([
@@ -19,6 +21,8 @@ class CloudflareRenderer implements JavaScriptRenderer
 
     public function getRenderedHtml(string $url): string
     {
+        $this->finalUrl = null;
+
         $response = $this->client->post($this->endpoint, [
             'json' => ['url' => $url],
         ]);
@@ -47,6 +51,13 @@ class CloudflareRenderer implements JavaScriptRenderer
 
         $data = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
 
+        $this->finalUrl = is_string($data['url'] ?? null) ? $data['url'] : null;
+
         return $data['content'] ?? '';
+    }
+
+    public function getFinalUrl(): ?string
+    {
+        return $this->finalUrl;
     }
 }

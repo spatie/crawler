@@ -1,6 +1,12 @@
 parameters:
 	ignoreErrors:
 		-
+			message: '#^Call to method getOutput\(\) on an unknown class Spatie\\Browsershot\\Browsershot\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/JavaScriptRenderers/BrowsershotRenderer.php
+
+		-
 			message: '#^Call to method setUrl\(\) on an unknown class Spatie\\Browsershot\\Browsershot\.$#'
 			identifier: class.notFound
 			count: 1

@@ -11,6 +11,7 @@ use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\Exceptions\MissingJavaScriptRenderer;
 use Spatie\Crawler\JavaScriptRenderers\CloudflareRenderer;
 use Spatie\Crawler\JavaScriptRenderers\JavaScriptRenderer;
+use Spatie\Crawler\JavaScriptRenderers\ReportsFinalUrl;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Client;
 
@@ -244,4 +245,60 @@ it('does not decode cloudflare responses that exceed the maximum response size',
 
     $renderer = new CloudflareRenderer('https://example.com/render', $client, strlen($json) - 1);
     expect(fn () => $renderer->getRenderedHtml('https://example.com'))->toThrow(RuntimeException::class);
+});
+
+function rendererEndingAt(string $finalUrl, string $html): ReportsFinalUrl
+{
+    return new class($finalUrl, $html) implements ReportsFinalUrl
+    {
+        public function __construct(protected string $finalUrl, protected string $html) {}
+
+        public function getRenderedHtml(string $url): string
+        {
+            return $this->html;
+        }
+
+        public function getFinalUrl(): ?string
+        {
+            return $this->finalUrl;
+        }
+    };
+}
+
+it('fails a page whose rendering ended outside the crawl scope', function () {
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create('https://example.com')
+        ->fake(['https://example.com' => '<html><body>No JS</body></html>'])
+        ->ignoreRobots()
+        ->internalOnly()
+        ->executeJavaScript(rendererEndingAt('http://127.0.0.1:8080/admin', '<a href="/users/reset?token=secret">Reset</a>'))
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->onFailed(function (string $url, RequestException $exception) use (&$failed) {
+            $failed[$url] = $exception->getMessage();
+        })
+        ->start();
+
+    expect($crawled)->toBeEmpty();
+    expect($failed)->toBe(['https://example.com/' => 'Rendering ended outside of the crawl scope at `http://127.0.0.1:8080/admin`']);
+});
+
+it('resolves links on a rendered page against the url the rendering ended at', function () {
+    $found = [];
+
+    Crawler::create('https://Example.com/start')
+        ->fake(['https://example.com/start' => '<html><body>No JS</body></html>'])
+        ->ignoreRobots()
+        ->internalOnly()
+        ->depth(1)
+        ->executeJavaScript(rendererEndingAt('https://example.com/docs/intro#top', '<a href="next">Next</a>'))
+        ->onWillCrawl(function (string $url) use (&$found) {
+            $found[] = $url;
+        })
+        ->start();
+
+    expect($found)->toBe(['https://Example.com/start', 'https://example.com/docs/next']);
 });
