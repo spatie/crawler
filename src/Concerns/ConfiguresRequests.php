@@ -10,6 +10,7 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\RedirectMiddleware;
 use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
 use Psr\Http\Client\NetworkExceptionInterface;
@@ -271,6 +272,14 @@ trait ConfiguresRequests
         if ($this->fakes !== null) {
             $stack = HandlerStack::create(new FakeHandler($this->fakes));
             $options[RequestOptions::HTTP_ERRORS] = false;
+        } else {
+            // A remote server can send Guzzle's redirect history headers itself.
+            // Strip them from every response before the redirect middleware
+            // adds its own entries, so the history only lists redirects that
+            // were really followed. Removing first avoids stacking it when a
+            // handler stack is reused for another crawl.
+            $stack->remove('strip_redirect_history');
+            $stack->push($this->createStripRedirectHistoryMiddleware(), 'strip_redirect_history');
         }
 
         if ($this->retryTimes > 0) {
@@ -299,6 +308,15 @@ trait ConfiguresRequests
         if (! $this->isInCrawlScope($url)) {
             throw new BadResponseException("Redirect to `{$url}` is not allowed by the crawl scope", $request, $response);
         }
+    }
+
+    protected function createStripRedirectHistoryMiddleware(): callable
+    {
+        return Middleware::mapResponse(
+            fn (ResponseInterface $response): ResponseInterface => $response
+                ->withoutHeader(RedirectMiddleware::HISTORY_HEADER)
+                ->withoutHeader(RedirectMiddleware::STATUS_HISTORY_HEADER),
+        );
     }
 
     protected function createRetryMiddleware(): callable

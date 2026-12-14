@@ -25,6 +25,8 @@ use GuzzleHttp\Handler\MockHandler;
 use RuntimeException;
 use Spatie\Crawler\CrawlQueues\ArrayCrawlQueue;
 use Spatie\Crawler\CrawlQueues\CrawlQueue;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\RedirectMiddleware;
 
 beforeEach(function () {
     Log::reset();
@@ -1119,4 +1121,67 @@ it('counts the execution time of a crawl that ends with an exception', function 
     expect($queue->getExecutionTime())->toBeGreaterThanOrEqual(5);
 
     expect($crawler->start())->toBe(FinishReason::TimeLimitReached);
+});
+
+it('ignores a redirect history header sent by the server', function () {
+    $handler = HandlerStack::create(new MockHandler([
+        new Response(200, [
+            'Content-Type' => 'text/html',
+            RedirectMiddleware::HISTORY_HEADER => 'x',
+            RedirectMiddleware::STATUS_HISTORY_HEADER => '301',
+        ], '<html><a href="/relative">Link</a></html>'),
+        new Response(200, [
+            'Content-Type' => 'text/html',
+            RedirectMiddleware::HISTORY_HEADER => 'https://other.example.org/page',
+        ], '<html>Relative</html>'),
+    ]));
+
+    $crawled = [];
+
+    Crawler::create('https://example.com', ['handler' => $handler])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[$url] = [
+                'foundOnUrl' => $response->foundOnUrl(),
+                'history' => $response->redirectHistory(),
+                'statusHistory' => $response->header(RedirectMiddleware::STATUS_HISTORY_HEADER),
+            ];
+        })
+        ->start();
+
+    expect($crawled)->toBe([
+        'https://example.com/' => ['foundOnUrl' => null, 'history' => [], 'statusHistory' => null],
+        'https://example.com/relative' => ['foundOnUrl' => 'https://example.com/', 'history' => [], 'statusHistory' => null],
+    ]);
+});
+
+it('only keeps the redirects it followed itself in the redirect history', function () {
+    $handler = HandlerStack::create(new MockHandler([
+        new Response(301, [
+            'Location' => 'https://example.com/new-page',
+            RedirectMiddleware::HISTORY_HEADER => 'https://other.example.org/first',
+        ]),
+        new Response(200, [
+            'Content-Type' => 'text/html',
+            RedirectMiddleware::HISTORY_HEADER => 'https://other.example.org/last',
+        ], '<html><a href="child">Link</a></html>'),
+        new Response(200, ['Content-Type' => 'text/html'], '<html>Child</html>'),
+    ]));
+
+    $crawled = [];
+
+    Crawler::create('https://example.com/old-page', ['handler' => $handler])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[$url] = [
+                'foundOnUrl' => $response->foundOnUrl(),
+                'history' => $response->redirectHistory(),
+            ];
+        })
+        ->start();
+
+    expect($crawled)->toBe([
+        'https://example.com/old-page' => ['foundOnUrl' => null, 'history' => ['https://example.com/new-page']],
+        'https://example.com/child' => ['foundOnUrl' => 'https://example.com/new-page', 'history' => []],
+    ]);
 });
