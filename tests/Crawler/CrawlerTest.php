@@ -310,6 +310,24 @@ it('respects the total crawl limit', function () {
     }
 });
 
+it('does not queue urls beyond the total crawl limit', function (array $alwaysCrawlPatterns) {
+    $crawler = createCrawler()
+        ->fake(fullSiteFakes())
+        ->limit(3)
+        ->ignoreRobots()
+        ->crawlProfile(new CrawlInternalUrls('https://example.com'))
+        ->alwaysCrawl($alwaysCrawlPatterns);
+
+    expect($crawler->start())->toBe(FinishReason::CrawlLimitReached);
+
+    expectCrawledUrlCount(3);
+    expect($crawler->getCrawlProgress()->urlsFound)->toBe(3);
+    expect($crawler->getCrawlProgress()->urlsPending)->toBe(0);
+})->with([
+    'urls accepted by the crawl profile' => [[]],
+    'urls matching alwaysCrawl patterns' => [['*']],
+]);
+
 it('respects the current crawl limit', function () {
     foreach (range(1, 8) as $maximumCrawlCount) {
         Log::reset();

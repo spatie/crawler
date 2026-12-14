@@ -57,6 +57,8 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
+Once the crawled and pending URLs together reach the total limit, newly discovered URLs are no longer added to the queue, as they would never be crawled. This keeps the queue from growing beyond the limit.
+
 ## Using the current crawl limit
 
 The `limitPerExecution()` method limits how many URLs will be crawled in a single execution. This is especially useful when [crawling across multiple requests](/docs/crawler/v9/advanced-usage/crawling-across-requests). This code will process 5 pages with each execution, without a total limit of pages to crawl.

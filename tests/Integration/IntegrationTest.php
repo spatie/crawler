@@ -266,12 +266,12 @@ it('keeps total and per execution limits when resuming after concurrent failures
     expect($crawler->start())->toBe(FinishReason::CrawlLimitReached);
     expect($crawler->getTotalCrawlCount())->toBe(4);
     expect($crawler->getCurrentCrawlCount())->toBe(1);
-    expect($crawler->getCrawlProgress()->urlsPending)->toBe(1);
+    expect($crawler->getCrawlProgress()->urlsPending)->toBe(0);
 
     expect($crawler->start())->toBe(FinishReason::CrawlLimitReached);
     expect($crawler->getTotalCrawlCount())->toBe(4);
     expect($crawler->getCurrentCrawlCount())->toBe(0);
-    expect($crawler->getCrawlProgress()->urlsPending)->toBe(1);
+    expect($crawler->getCrawlProgress()->urlsPending)->toBe(0);
 
     expect($failed)->toEqualCanonicalizing([
         TestServer::baseUrl().'/not-found-a',

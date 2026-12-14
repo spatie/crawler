@@ -23,6 +23,12 @@ trait HasCrawlQueue
 
     public function addToCrawlQueue(CrawlUrl $crawlUrl): self
     {
+        // The pending URLs already fill the total crawl limit, so this URL would never be crawled
+        $totalCrawlLimit = $this->getTotalCrawlLimit();
+        if (! is_null($totalCrawlLimit) && $this->getTotalCrawlCount() + $this->crawlQueue->getPendingUrlCount() >= $totalCrawlLimit) {
+            return $this;
+        }
+
         if ($this->getCrawlQueue()->has($crawlUrl->url)) {
             return $this;
         }
