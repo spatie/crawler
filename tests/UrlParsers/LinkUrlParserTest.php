@@ -1,5 +1,7 @@
 <?php
 
+use GuzzleHttp\Psr7\Uri;
+use InvalidArgumentException;
 use Spatie\Crawler\Enums\ResourceType;
 use Spatie\Crawler\UrlParsers\LinkUrlParser;
 
@@ -29,8 +31,15 @@ it('marks urls with vertical tab as malformed', function () {
     expect($malformed[0]->malformedReason)->toBe('URL contains control characters');
 });
 
-it('marks urls that cannot be turned into a request as malformed', function (string $href, string $reason) {
+it('marks urls that cannot be turned into a request as malformed', function (string $href) {
     $parser = new LinkUrlParser;
+
+    // The reason is psr7's own message, whose wording differs between its versions
+    try {
+        new Uri($href);
+    } catch (InvalidArgumentException $exception) {
+        $reason = $exception->getMessage();
+    }
 
     $html = '<html><body><a href="'.$href.'">bad link</a><a href="https://example.com/normal">normal</a></body></html>';
     $urls = $parser->extractUrls($html, 'https://example.com');
@@ -45,8 +54,8 @@ it('marks urls that cannot be turned into a request as malformed', function (str
     expect($normalUrls)->toHaveCount(1);
     expect($normalUrls[0]->url)->toBe('https://example.com/normal');
 })->with([
-    'port with a sign' => ['https://example.com:+443/path', 'Unable to parse URI: https://example.com:+443/path'],
-    'space in the host' => ['https://exa mple.com/path', 'Invalid host: exa mple.com'],
+    'port with a sign' => ['https://example.com:+443/path'],
+    'space in the host' => ['https://exa mple.com/path'],
 ]);
 
 it('does not mark links with other schemes as malformed', function () {
