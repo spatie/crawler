@@ -4,6 +4,7 @@ namespace Spatie\Crawler\JavaScriptRenderers;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\RequestOptions;
+use RuntimeException;
 
 class CloudflareRenderer implements JavaScriptRenderer
 {
@@ -13,6 +14,7 @@ class CloudflareRenderer implements JavaScriptRenderer
             RequestOptions::CONNECT_TIMEOUT => 10,
             RequestOptions::TIMEOUT => 30,
         ]),
+        protected int $maximumResponseSize = 1024 * 1024 * 12,
     ) {}
 
     public function getRenderedHtml(string $url): string
@@ -21,7 +23,29 @@ class CloudflareRenderer implements JavaScriptRenderer
             'json' => ['url' => $url],
         ]);
 
-        $data = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        $body = $response->getBody();
+
+        if ($body->isSeekable()) {
+            $body->rewind();
+        }
+
+        $json = '';
+
+        while (! $body->eof()) {
+            $chunk = $body->read(65536);
+
+            if ($chunk === '') {
+                break;
+            }
+
+            $json .= $chunk;
+
+            if (strlen($json) > $this->maximumResponseSize) {
+                throw new RuntimeException("The rendering response for `{$url}` exceeds {$this->maximumResponseSize} bytes");
+            }
+        }
+
+        $data = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
 
         return $data['content'] ?? '';
     }

@@ -64,6 +64,16 @@ $renderer = new CloudflareRenderer(
 );
 ```
 
+The HTML returned by any renderer is cut off at the crawler's [maximum response size](/docs/crawler/v9/configuring-the-crawler/handling-responses), just like any other response. To keep memory usage low, the `CloudflareRenderer` will also not read more than 12 MB from the endpoint, and reports the URL as failed when the JSON response is larger. That default leaves room for JSON escaping around the crawler's default maximum of 2 MB. If you raise the crawler's maximum response size, pass a matching limit in bytes as the third argument:
+
+```php
+$renderer = new CloudflareRenderer(
+    'https://your-worker.your-domain.workers.dev/render',
+    new Client(['timeout' => 30]),
+    1024 * 1024 * 30,
+);
+```
+
 ## Custom renderers
 
 You can create your own JavaScript renderer by implementing the `JavaScriptRenderer` interface:

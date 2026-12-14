@@ -12,6 +12,7 @@ use Spatie\Crawler\Exceptions\MissingJavaScriptRenderer;
 use Spatie\Crawler\JavaScriptRenderers\CloudflareRenderer;
 use Spatie\Crawler\JavaScriptRenderers\JavaScriptRenderer;
 use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\Client;
 
 it('can use a custom javascript renderer', function () {
     $renderer = new class implements JavaScriptRenderer
@@ -191,4 +192,56 @@ it('does not render a redirect that was not followed', function () {
         'https://example.com/' => [200, '<html><body><a href="/out">Out</a></body></html>'],
         'https://example.com/out' => [302, '<html><body>Redirecting</body></html>'],
     ]);
+});
+
+it('limits the rendered html to the maximum response size', function () {
+    $renderer = new class implements JavaScriptRenderer
+    {
+        public function getRenderedHtml(string $url): string
+        {
+            return str_repeat('a', 100).'<a href="/beyond-the-limit">Link</a>';
+        }
+    };
+
+    $bodies = [];
+
+    Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<html><body>No JS</body></html>',
+            'https://example.com/beyond-the-limit' => '<html></html>',
+        ])
+        ->ignoreRobots()
+        ->maxResponseSizeInBytes(100)
+        ->executeJavaScript($renderer)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$bodies) {
+            $bodies[$url] = $response->body();
+        })
+        ->start();
+
+    expect($bodies)->toBe(['https://example.com/' => str_repeat('a', 100)]);
+});
+
+it('can render html using the cloudflare renderer', function () {
+    $client = new Client(['handler' => new MockHandler([
+        new Response(200, [], json_encode(['content' => '<html>Rendered</html>'])),
+    ])]);
+
+    $renderer = new CloudflareRenderer('https://example.com/render', $client);
+
+    expect($renderer->getRenderedHtml('https://example.com'))->toBe('<html>Rendered</html>');
+});
+
+it('does not decode cloudflare responses that exceed the maximum response size', function () {
+    $json = json_encode(['content' => str_repeat('a', 100)]);
+
+    $client = new Client(['handler' => new MockHandler([
+        new Response(200, [], $json),
+        new Response(200, [], $json),
+    ])]);
+
+    $renderer = new CloudflareRenderer('https://example.com/render', $client, strlen($json));
+    expect($renderer->getRenderedHtml('https://example.com'))->toBe(str_repeat('a', 100));
+
+    $renderer = new CloudflareRenderer('https://example.com/render', $client, strlen($json) - 1);
+    expect(fn () => $renderer->getRenderedHtml('https://example.com'))->toThrow(RuntimeException::class);
 });

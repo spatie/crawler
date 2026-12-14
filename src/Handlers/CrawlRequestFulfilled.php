@@ -76,6 +76,8 @@ class CrawlRequestFulfilled
                 return;
             }
 
+            $body = substr($body, 0, $this->crawler->getMaximumResponseSize());
+
             $response = $response->withBody(Utils::streamFor($body));
         }
 
