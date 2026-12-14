@@ -12,6 +12,11 @@ use Symfony\Component\DomCrawler\Link;
 
 class LinkUrlParser implements UrlParser
 {
+    // Every relative link repeats the base URL, so the URLs of a page can take far more memory than the page itself
+    protected const MAX_URL_BYTES_PER_PAGE = 1024 * 1024 * 8;
+
+    protected int $remainingUrlBytes = self::MAX_URL_BYTES_PER_PAGE;
+
     /** @param array<int, ResourceType> $resourceTypes */
     public function __construct(
         protected bool $rejectNofollowLinks = true,
@@ -27,6 +32,8 @@ class LinkUrlParser implements UrlParser
 
         $urls = [];
         $seen = [];
+
+        $this->remainingUrlBytes = self::MAX_URL_BYTES_PER_PAGE;
 
         foreach ($this->resourceTypes as $resourceType) {
             $extracted = match ($resourceType) {
@@ -156,6 +163,10 @@ class LinkUrlParser implements UrlParser
             return null;
         }
 
+        if ($this->remainingUrlBytes <= 0) {
+            return null;
+        }
+
         try {
             $uri = $link->getUri();
         } catch (InvalidArgumentException $exception) {
@@ -166,6 +177,8 @@ class LinkUrlParser implements UrlParser
                 malformedReason: $exception->getMessage(),
             );
         }
+
+        $this->remainingUrlBytes -= strlen($uri);
 
         if (preg_match('/[\x00-\x1f\x7f]/', $uri)) {
             return new ExtractedUrl(
@@ -226,6 +239,10 @@ class LinkUrlParser implements UrlParser
 
     protected function resolveAndCreateExtractedUrl(string $src, string $baseUrl, ResourceType $resourceType): ?ExtractedUrl
     {
+        if ($this->remainingUrlBytes <= 0) {
+            return null;
+        }
+
         try {
             $resolved = (string) UriResolver::resolve(new Uri($baseUrl), new Uri($src));
         } catch (InvalidArgumentException $exception) {
@@ -235,6 +252,8 @@ class LinkUrlParser implements UrlParser
                 malformedReason: $exception->getMessage(),
             );
         }
+
+        $this->remainingUrlBytes -= strlen($resolved);
 
         if (preg_match('/[\x00-\x1f\x7f]/', $resolved)) {
             return new ExtractedUrl(

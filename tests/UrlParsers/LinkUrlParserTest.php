@@ -1,5 +1,6 @@
 <?php
 
+use Spatie\Crawler\Enums\ResourceType;
 use Spatie\Crawler\UrlParsers\LinkUrlParser;
 
 it('marks urls with control characters as malformed', function () {
@@ -114,4 +115,84 @@ it('does not split a multibyte character when truncating long link text', functi
 
     expect(mb_check_encoding($urls[0]->linkText, 'UTF-8'))->toBeTrue();
     expect(strlen($urls[0]->linkText))->toBeLessThanOrEqual(4000);
+});
+
+it('limits the total size of the urls extracted from a page with a long base url', function () {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><head><base href="/'.str_repeat('a', 10_000).'/"></head><body>';
+    foreach (range(1, 1500) as $i) {
+        $html .= "<a href=\"{$i}\">link {$i}</a>";
+    }
+    $html .= '</body></html>';
+
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    expect($urls)->not->toBeEmpty();
+    expect($urls[0]->url)->toBe('https://example.com/'.str_repeat('a', 10_000).'/1');
+    expect(count($urls))->toBeLessThan(1500);
+    expect(array_sum(array_map(fn ($u) => strlen($u->url), $urls)))->toBeLessThan(1024 * 1024 * 9);
+});
+
+it('limits the total size of the urls extracted from a page with a long url', function () {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><body>';
+    foreach (range(1, 1500) as $i) {
+        $html .= "<a href=\"{$i}\">link {$i}</a>";
+    }
+    $html .= '</body></html>';
+
+    $urls = $parser->extractUrls($html, 'https://example.com/'.str_repeat('a', 10_000).'/');
+
+    expect($urls)->not->toBeEmpty();
+    expect(count($urls))->toBeLessThan(1500);
+    expect(array_sum(array_map(fn ($u) => strlen($u->url), $urls)))->toBeLessThan(1024 * 1024 * 9);
+});
+
+it('limits the total size of the resource urls extracted from a page with a long base url', function () {
+    $parser = new LinkUrlParser(resourceTypes: [ResourceType::Link, ResourceType::Image]);
+
+    $html = '<html><head><base href="/'.str_repeat('a', 10_000).'/"></head><body>';
+    foreach (range(1, 750) as $i) {
+        $html .= "<a href=\"{$i}\">link {$i}</a><img src=\"{$i}.jpg\">";
+    }
+    $html .= '</body></html>';
+
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    expect($urls)->not->toBeEmpty();
+    expect(count($urls))->toBeLessThan(1500);
+    expect(array_sum(array_map(fn ($u) => strlen($u->url), $urls)))->toBeLessThan(1024 * 1024 * 9);
+});
+
+it('extracts all urls from a page with many relative links', function () {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><body>';
+    foreach (range(1, 5000) as $i) {
+        $html .= "<a href=\"{$i}\">link {$i}</a>";
+    }
+    $html .= '</body></html>';
+
+    $urls = $parser->extractUrls($html, 'https://example.com/'.str_repeat('a', 100).'/');
+
+    expect($urls)->toHaveCount(5000);
+});
+
+it('applies the url size limit to each page separately', function () {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><head><base href="/'.str_repeat('a', 10_000).'/"></head><body>';
+    foreach (range(1, 1500) as $i) {
+        $html .= "<a href=\"{$i}\">link {$i}</a>";
+    }
+    $html .= '</body></html>';
+
+    $parser->extractUrls($html, 'https://example.com');
+
+    $urls = $parser->extractUrls('<html><body><a href="/page">link</a></body></html>', 'https://example.com');
+
+    expect($urls)->toHaveCount(1);
+    expect($urls[0]->url)->toBe('https://example.com/page');
 });
