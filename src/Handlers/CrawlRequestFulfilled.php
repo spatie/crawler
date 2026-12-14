@@ -7,7 +7,6 @@ use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RedirectMiddleware;
-use JsonException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
 use Spatie\Crawler\Crawler;
@@ -15,7 +14,7 @@ use Spatie\Crawler\CrawlerRobots;
 use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\CrawlUrl;
 use Spatie\Crawler\Enums\ResourceType;
-use Symfony\Component\Process\Exception\ProcessFailedException;
+use Throwable;
 
 class CrawlRequestFulfilled
 {
@@ -57,12 +56,12 @@ class CrawlRequestFulfilled
         if ($renderer !== null) {
             try {
                 $body = $renderer->getRenderedHtml($crawlUrl->url);
-            } catch (ProcessFailedException|JsonException $exception) {
-                // ProcessFailedException comes from symfony/process, a transitive
-                // dependency through spatie/browsershot. JsonException is thrown
-                // by the CloudflareRenderer when the response can't be decoded.
+            } catch (Throwable $exception) {
+                // What a renderer throws depends on its implementation (symfony/process
+                // exceptions for Browsershot, Guzzle exceptions for Cloudflare, ...).
+                // A page that cannot be rendered must not abort the whole crawl.
                 $request = new Request('GET', $crawlUrl->url);
-                $exception = new RequestException($exception->getMessage(), $request);
+                $exception = new RequestException($exception->getMessage(), $request, previous: $exception);
 
                 $this->crawler->recordFailed();
                 $this->crawler->getCrawlObservers()->crawlFailed($crawlUrl, $exception, $this->crawler->getCrawlProgress());

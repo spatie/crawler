@@ -86,6 +86,8 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
+When a renderer throws while rendering a page, the crawler reports that URL to `crawlFailed` (the thrown exception is available through `getPrevious()`) and continues with the rest of the crawl.
+
 ## Disabling JavaScript execution
 
 If you've enabled JavaScript rendering but want to disable it later in a chain:
