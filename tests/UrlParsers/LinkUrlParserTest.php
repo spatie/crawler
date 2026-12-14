@@ -255,7 +255,7 @@ it('keeps the text of deeply nested links only once', function () {
 it('limits the link text of malformed links', function () {
     $parser = new LinkUrlParser;
 
-    $html = '<html><body><a href="https://example.com/&#1;">'.str_repeat('lorem ', 700).'</a></body></html>';
+    $html = '<html><body><a href="https://exa mple.com/">'.str_repeat('lorem ', 700).'</a></body></html>';
     $urls = $parser->extractUrls($html, 'https://example.com');
 
     expect($urls[0]->isMalformed())->toBeTrue();
