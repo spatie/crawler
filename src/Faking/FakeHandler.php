@@ -4,6 +4,8 @@ namespace Spatie\Crawler\Faking;
 
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
 use GuzzleHttp\RedirectMiddleware;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -45,6 +47,16 @@ class FakeHandler
 
             if ($location === '') {
                 break;
+            }
+
+            // Redirects are resolved here and never reach Guzzle's redirect
+            // middleware, so its `on_redirect` callback is called from here.
+            if (isset($options['allow_redirects']['on_redirect'])) {
+                ($options['allow_redirects']['on_redirect'])(
+                    $request,
+                    $response,
+                    UriResolver::resolve($request->getUri(), new Uri($location)),
+                );
             }
 
             $redirectHistory[] = $location;

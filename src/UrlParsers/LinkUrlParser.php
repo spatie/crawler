@@ -2,9 +2,13 @@
 
 namespace Spatie\Crawler\UrlParsers;
 
+use DOMElement;
+use DOMEntityReference;
+use DOMText;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
 use InvalidArgumentException;
+use Spatie\Crawler\DomCrawlerFactory;
 use Spatie\Crawler\Enums\ResourceType;
 use Spatie\Crawler\ExtractedUrl;
 use Symfony\Component\DomCrawler\Crawler as DomCrawler;
@@ -12,21 +16,53 @@ use Symfony\Component\DomCrawler\Link;
 
 class LinkUrlParser implements UrlParser
 {
+    // Every relative link repeats the base URL, so the URLs of a page can take far more memory than the page itself
+    protected const MAX_URL_BYTES_PER_PAGE = 1024 * 1024 * 8;
+
+    protected int $remainingUrlBytes = self::MAX_URL_BYTES_PER_PAGE;
+
+    protected ?string $contentType = null;
+
     /** @param array<int, ResourceType> $resourceTypes */
     public function __construct(
         protected bool $rejectNofollowLinks = true,
         protected array $resourceTypes = [ResourceType::Link],
     ) {}
 
+    /**
+     * A copy of this parser for a response with the given `Content-Type` header.
+     * Its charset decodes HTML, before the charset that a real `<meta>` element
+     * declares, and an XML media type is parsed as XML.
+     */
+    public function withContentType(?string $contentType): static
+    {
+        $parser = clone $this;
+        $parser->contentType = $contentType;
+
+        return $parser;
+    }
+
     /** @return array<int, ExtractedUrl> */
     public function extractUrls(string $html, string $baseUrl): array
     {
-        $domCrawler = new DomCrawler($html, $baseUrl);
+        $domCrawler = DomCrawlerFactory::create(
+            $html,
+            $baseUrl,
+            DomCrawlerFactory::charsetFromContentType($this->contentType ?? ''),
+            DomCrawlerFactory::isXmlContentType($this->contentType ?? ''),
+        );
 
         $resourceBaseUrl = $this->resolveBaseHref($domCrawler, $baseUrl);
 
         $urls = [];
         $seen = [];
+
+        $this->remainingUrlBytes = self::MAX_URL_BYTES_PER_PAGE;
+
+        // PHP's hash of a string array key is predictable, so a page can list URLs
+        // that all get the same hash, and every lookup then compares all of them.
+        // Hashing the key with a random seed first keeps lookups at constant time.
+        $seed = random_int(PHP_INT_MIN, PHP_INT_MAX);
 
         foreach ($this->resourceTypes as $resourceType) {
             $extracted = match ($resourceType) {
@@ -38,7 +74,7 @@ class LinkUrlParser implements UrlParser
             };
 
             foreach ($extracted as $extractedUrl) {
-                $key = $extractedUrl->url.'|'.$extractedUrl->resourceType->value;
+                $key = hash('xxh128', $extractedUrl->url.'|'.$extractedUrl->resourceType->value, options: ['seed' => $seed]);
 
                 if (isset($seen[$key])) {
                     continue;
@@ -57,7 +93,9 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $links = $domCrawler->filterXpath('//a | //link[@rel="next" or @rel="prev"] | //link[@hreflang]')->links();
+        // A single step instead of a union: libxml merges and sorts the node sets
+        // of a union in quadratic time
+        $links = $domCrawler->filterXpath('//*[self::a or self::link[@rel="next" or @rel="prev" or @hreflang]]')->links();
 
         foreach ($links as $link) {
             $urls[] = $this->processLink($link, $baseUrl);
@@ -91,7 +129,7 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $domCrawler->filterXpath('//script[@src] | //link[@rel="modulepreload"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+        $domCrawler->filterXpath('//*[self::script[@src] or self::link[@rel="modulepreload"]]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
             $src = $node->attr('src') ?: $node->attr('href');
 
             if ($src) {
@@ -111,7 +149,7 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $domCrawler->filterXpath('//link[@rel="stylesheet"] | //link[@type="text/css"] | //link[@as="style"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+        $domCrawler->filterXpath('//link[@rel="stylesheet" or @type="text/css" or @as="style"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
             $href = $node->attr('href');
 
             if ($href) {
@@ -131,7 +169,14 @@ class LinkUrlParser implements UrlParser
     {
         $urls = [];
 
-        $domCrawler->filterXpath('//meta[@property="og:image"] | //meta[@property="twitter:image"]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+        // The property is compared here and not in the XPath expression: DomCrawler takes
+        // "og:" and "twitter:" for namespace prefixes and looks them up on every element,
+        // which takes very long on an XML page with many namespace declarations.
+        $domCrawler->filterXpath('//meta[@property]')->each(function (DomCrawler $node) use ($baseUrl, &$urls) {
+            if (! in_array($node->attr('property'), ['og:image', 'twitter:image'], true)) {
+                return;
+            }
+
             $content = $node->attr('content');
 
             if ($content) {
@@ -156,21 +201,27 @@ class LinkUrlParser implements UrlParser
             return null;
         }
 
+        if ($this->remainingUrlBytes <= 0) {
+            return null;
+        }
+
         try {
             $uri = $link->getUri();
         } catch (InvalidArgumentException $exception) {
             return new ExtractedUrl(
                 url: $link->getNode()->getAttribute('href'),
-                linkText: $link->getNode()->textContent ?: null,
+                linkText: $this->extractLinkText($link->getNode()),
                 resourceType: ResourceType::Link,
                 malformedReason: $exception->getMessage(),
             );
         }
 
+        $this->remainingUrlBytes -= strlen($uri);
+
         if (preg_match('/[\x00-\x1f\x7f]/', $uri)) {
             return new ExtractedUrl(
                 url: $link->getNode()->getAttribute('href'),
-                linkText: $link->getNode()->textContent ?: null,
+                linkText: $this->extractLinkText($link->getNode()),
                 resourceType: ResourceType::Link,
                 malformedReason: 'URL contains control characters',
             );
@@ -183,7 +234,7 @@ class LinkUrlParser implements UrlParser
         if ($parsed === false) {
             return new ExtractedUrl(
                 url: $link->getNode()->getAttribute('href'),
-                linkText: $link->getNode()->textContent ?: null,
+                linkText: $this->extractLinkText($link->getNode()),
                 resourceType: ResourceType::Link,
                 malformedReason: "Unable to parse URL: {$uri}",
             );
@@ -200,21 +251,69 @@ class LinkUrlParser implements UrlParser
         // Strip fragment
         $uri = explode('#', $uri, 2)[0];
 
-        $linkText = $link->getNode()->textContent;
-        if ($linkText) {
-            // Limit link text to prevent excessive memory usage from large DOM nodes
-            $linkText = mb_strcut($linkText, 0, 4000, 'UTF-8');
+        $linkText = $this->extractLinkText($link->getNode());
+
+        try {
+            new Uri($uri);
+        } catch (InvalidArgumentException $exception) {
+            return new ExtractedUrl(
+                url: $link->getNode()->getAttribute('href'),
+                linkText: $linkText,
+                resourceType: ResourceType::Link,
+                malformedReason: $exception->getMessage(),
+            );
         }
 
         return new ExtractedUrl(
             url: $uri,
-            linkText: $linkText ?: null,
+            linkText: $linkText,
             resourceType: ResourceType::Link,
         );
     }
 
+    /**
+     * Limit link text to prevent excessive memory usage from large DOM nodes.
+     *
+     * The text of a nested link belongs to that link only. Otherwise every
+     * link around it would keep its own copy of the same text.
+     */
+    protected function extractLinkText(DOMElement $linkNode): ?string
+    {
+        $linkText = '';
+        $depth = 0;
+        $node = $linkNode->firstChild;
+
+        while ($node !== null && strlen($linkText) < 4000) {
+            if ($node instanceof DOMText || $node instanceof DOMEntityReference) {
+                $linkText .= $node->textContent;
+            }
+
+            $isNestedLink = in_array($node->nodeName, ['a', 'link'], true);
+
+            if ($node instanceof DOMElement && ! $isNestedLink && $node->firstChild !== null) {
+                $node = $node->firstChild;
+                $depth++;
+
+                continue;
+            }
+
+            while ($node->nextSibling === null && $depth > 0) {
+                $node = $node->parentNode;
+                $depth--;
+            }
+
+            $node = $node->nextSibling;
+        }
+
+        return mb_strcut($linkText, 0, 4000, 'UTF-8') ?: null;
+    }
+
     protected function resolveAndCreateExtractedUrl(string $src, string $baseUrl, ResourceType $resourceType): ?ExtractedUrl
     {
+        if ($this->remainingUrlBytes <= 0) {
+            return null;
+        }
+
         try {
             $resolved = (string) UriResolver::resolve(new Uri($baseUrl), new Uri($src));
         } catch (InvalidArgumentException $exception) {
@@ -224,6 +323,8 @@ class LinkUrlParser implements UrlParser
                 malformedReason: $exception->getMessage(),
             );
         }
+
+        $this->remainingUrlBytes -= strlen($resolved);
 
         if (preg_match('/[\x00-\x1f\x7f]/', $resolved)) {
             return new ExtractedUrl(

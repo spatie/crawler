@@ -2,11 +2,22 @@
 
 namespace Spatie\Crawler\Test;
 
+use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\Promise;
+use GuzzleHttp\Promise\Utils;
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\RedirectMiddleware;
+use Psr\Http\Message\RequestInterface;
+use RuntimeException;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlProfiles\CrawlInternalUrls;
 use Spatie\Crawler\CrawlProfiles\CrawlProfile;
 use Spatie\Crawler\CrawlProfiles\CrawlSubdomains;
 use Spatie\Crawler\CrawlProgress;
+use Spatie\Crawler\CrawlQueues\ArrayCrawlQueue;
+use Spatie\Crawler\CrawlQueues\CrawlQueue;
 use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\Enums\FinishReason;
 use Spatie\Crawler\Enums\ResourceType;
@@ -306,6 +317,24 @@ it('respects the total crawl limit', function () {
     }
 });
 
+it('does not queue urls beyond the total crawl limit', function (array $alwaysCrawlPatterns) {
+    $crawler = createCrawler()
+        ->fake(fullSiteFakes())
+        ->limit(3)
+        ->ignoreRobots()
+        ->crawlProfile(new CrawlInternalUrls('https://example.com'))
+        ->alwaysCrawl($alwaysCrawlPatterns);
+
+    expect($crawler->start())->toBe(FinishReason::CrawlLimitReached);
+
+    expectCrawledUrlCount(3);
+    expect($crawler->getCrawlProgress()->urlsFound)->toBe(3);
+    expect($crawler->getCrawlProgress()->urlsPending)->toBe(0);
+})->with([
+    'urls accepted by the crawl profile' => [[]],
+    'urls matching alwaysCrawl patterns' => [['*']],
+]);
+
 it('respects the current crawl limit', function () {
     foreach (range(1, 8) as $maximumCrawlCount) {
         Log::reset();
@@ -420,6 +449,61 @@ it('will crawl to specified depth', function () {
     ])->each->notToBeCrawled();
 });
 
+it('crawls every page within the specified depth when a shallower page responds late', function () {
+    $pages = [
+        'https://example.com/' => '<a href="/slow">Slow</a><a href="/fast">Fast</a>',
+        'https://example.com/slow' => '<a href="/target">Target</a>',
+        'https://example.com/fast' => '<a href="/fast/detour">Detour</a>',
+        'https://example.com/fast/detour' => '<a href="/target">Target</a>',
+        'https://example.com/target' => '<a href="/target/child">Child</a>',
+        'https://example.com/target/child' => 'Three links away from the start URL',
+    ];
+
+    $requestsInFlight = [];
+
+    // Responds to the requests in flight one at a time, and to /slow only
+    // when it is the last one left.
+    $handler = function (RequestInterface $request) use ($pages, &$requestsInFlight) {
+        $url = (string) $request->getUri();
+
+        return $requestsInFlight[$url] = new Promise(function () use ($pages, &$requestsInFlight, $url) {
+            while (isset($requestsInFlight[$url])) {
+                $fastUrls = array_diff(array_keys($requestsInFlight), ['https://example.com/slow']);
+                $respondingUrl = reset($fastUrls) ?: 'https://example.com/slow';
+
+                $promise = $requestsInFlight[$respondingUrl];
+                unset($requestsInFlight[$respondingUrl]);
+
+                $promise->resolve(new Response(200, ['Content-Type' => 'text/html'], $pages[$respondingUrl]));
+
+                Utils::queue()->run();
+            }
+        });
+    };
+
+    $depths = [];
+
+    Crawler::create('https://example.com', ['handler' => $handler])
+        ->ignoreRobots()
+        ->concurrency(2)
+        ->depth(3)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$depths) {
+            $depths[$url] = $response->depth();
+        })
+        ->start();
+
+    ksort($depths);
+
+    expect($depths)->toBe([
+        'https://example.com/' => 0,
+        'https://example.com/fast' => 1,
+        'https://example.com/fast/detour' => 2,
+        'https://example.com/slow' => 1,
+        'https://example.com/target' => 2,
+        'https://example.com/target/child' => 3,
+    ]);
+});
+
 test('profile crawls a domain and its subdomains', function () {
     $baseUrl = 'https://spatie.be';
 
@@ -440,6 +524,38 @@ test('profile crawls a domain and its subdomains', function () {
         expect($profile->isSubdomainOfHost($url))
             ->toBe($bool);
     }
+});
+
+test('profiles do not treat an unparsable or empty base url as an empty host', function (string $baseUrl) {
+    $urls = [
+        'http://intranet.corp./payroll',
+        'http://example.com./',
+        'http://www./',
+        'mailto:someone@example.com',
+    ];
+
+    $profiles = [
+        new CrawlSubdomains($baseUrl),
+        new CrawlInternalUrls($baseUrl, matchWww: true, includeSubdomains: true),
+    ];
+
+    foreach ($profiles as $profile) {
+        foreach ($urls as $url) {
+            expect($profile->shouldCrawl($url))->toBeFalse();
+        }
+    }
+})->with([
+    'customer.test./page:99999',
+    'customer.test.://',
+    'http://',
+    '',
+]);
+
+test('internal urls profile does not treat a bare www base host as an empty host', function () {
+    $profile = new CrawlInternalUrls('http://www./', matchWww: true, includeSubdomains: true);
+
+    expect($profile->shouldCrawl('http://www./'))->toBeTrue();
+    expect($profile->shouldCrawl('http://intranet.corp./payroll'))->toBeFalse();
 });
 
 it('crawls subdomains', function () {
@@ -711,6 +827,31 @@ it('respects the current execution time limit', function () {
     expectCrawledUrlCount(11);
 });
 
+it('leaves the robots txt check to the next execution once the time limit is reached', function () {
+    $crawler = createCrawler()
+        ->fake(fullSiteFakes())
+        ->timeLimitPerExecution(1)
+        ->onCrawled(function (string $url) {
+            if ($url === 'https://example.com/') {
+                sleep(1); // the time limit is reached before the links of the page are queued
+            }
+        });
+
+    $reason = $crawler->start();
+
+    expect($reason)->toBe(FinishReason::TimeLimitReached);
+    expectCrawledUrlCount(1);
+    expect($crawler->getCrawlQueue()->has('https://example.com/txt-disallow'))->toBeTrue();
+    expect($crawler->getCrawlQueue()->has('https://example.com/link1'))->toBeTrue();
+
+    $reason = $crawler->timeLimitPerExecution(60)->start();
+
+    expect($reason)->toBe(FinishReason::Completed);
+    expect(regularUrls())->each->toBeCrawledOnce();
+    expect(['url' => 'https://example.com/txt-disallow', 'foundOn' => 'https://example.com/'])
+        ->notToBeCrawled();
+});
+
 it('should return the user agent', function () {
     $crawler = Crawler::create('https://example.com')
         ->userAgent('test/1.2.3');
@@ -801,3 +942,246 @@ function regularUrls(): array
         ['url' => 'https://example.com/dir/subdir/link6', 'foundOn' => 'https://example.com/dir/link5'],
     ];
 }
+
+it('does not queue urls that are longer than the maximum url length', function (string $page, array $configuration) {
+    $crawled = [];
+
+    $crawler = Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com/' => $page,
+            'https://example.com/short' => 'Short',
+        ])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        });
+
+    foreach ($configuration as $method) {
+        $crawler->{$method}();
+    }
+
+    $reason = $crawler->start();
+
+    expect($reason)->toBe(FinishReason::Completed);
+    expect($crawled)->toBe(['https://example.com/', 'https://example.com/short']);
+    expect($crawler->getCrawlQueue()->getUrlCount())->toBe(2);
+})->with([
+    'link' => [
+        '<a href="/long?'.str_repeat('a', 8192).'">Long</a><a href="/short">Short</a>',
+        [],
+    ],
+    'resource' => [
+        '<img src="/long?'.str_repeat('a', 8192).'"><a href="/short">Short</a>',
+        ['extractAll'],
+    ],
+    'sitemap' => [
+        '<urlset><url><loc>https://example.com/long?'.str_repeat('a', 8192).'</loc></url><url><loc>https://example.com/short</loc></url></urlset>',
+        ['parseSitemaps'],
+    ],
+]);
+
+it('queues urls up to the maximum url length', function () {
+    $longUrl = 'https://example.com/long?'.str_repeat('a', 8192 - strlen('https://example.com/long?'));
+
+    $crawled = [];
+
+    Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com/' => '<a href="'.$longUrl.'">Long</a>',
+            $longUrl => 'Long',
+        ])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->start();
+
+    expect($crawled)->toBe(['https://example.com/', $longUrl]);
+});
+
+it('does not follow a redirect to a url that is longer than the maximum url length', function () {
+    $handler = new MockHandler([
+        new Response(302, ['Location' => '/long?'.str_repeat('a', 8192)]),
+        new Response(200, ['Content-Type' => 'text/html'], 'Long page'),
+    ]);
+
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create('https://example.com', ['handler' => $handler])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->onFailed(function (string $url, RequestException $exception) use (&$failed) {
+            $failed[$url] = $exception->getMessage();
+        })
+        ->start();
+
+    expect($crawled)->toBe([]);
+    expect($failed)->toBe(['https://example.com/' => 'Redirect was not followed because its URL is longer than 8192 bytes']);
+
+    // The redirect target was never requested.
+    expect($handler->count())->toBe(1);
+});
+
+it('still calls a custom on_redirect callback when following a redirect', function () {
+    $handler = new MockHandler([
+        new Response(301, ['Location' => 'https://example.com/new-page']),
+        new Response(200, ['Content-Type' => 'text/html'], 'New page'),
+    ]);
+
+    $redirectedTo = [];
+    $crawled = [];
+
+    Crawler::create('https://example.com', [
+        'handler' => $handler,
+        'allow_redirects' => [
+            'track_redirects' => true,
+            'on_redirect' => function ($request, $response, $uri) use (&$redirectedTo) {
+                $redirectedTo[] = (string) $uri;
+            },
+        ],
+    ])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->start();
+
+    expect($redirectedTo)->toBe(['https://example.com/new-page']);
+    expect($crawled)->toBe(['https://example.com/']);
+});
+
+it('respects the total execution time limit when a new crawler resumes a stored queue', function () {
+    $createCrawler = fn (CrawlQueue $queue) => createCrawler()
+        ->fake(fullSiteFakes())
+        ->depth(2)
+        ->delay(500) // 500ms
+        ->crawlQueue($queue)
+        ->timeLimit(1)
+        ->crawlProfile(new CrawlSubdomains('https://example.com'));
+
+    $queue = new ArrayCrawlQueue;
+
+    $reason = $createCrawler($queue)->start();
+
+    expect($reason)->toBe(FinishReason::TimeLimitReached);
+    expect($queue->getExecutionTime())->toBeGreaterThanOrEqual(1);
+    expect($queue->hasPendingUrls())->toBeTrue();
+
+    $crawledUrlCount = substr_count(Log::getContents(), 'hasBeenCrawled');
+
+    $queue = unserialize(serialize($queue));
+
+    $crawler = $createCrawler($queue);
+    $reason = $crawler->start();
+
+    expectCrawledUrlCount($crawledUrlCount);
+    expect($reason)->toBe(FinishReason::TimeLimitReached);
+    expect($crawler->getTotalExecutionTime())->toBe($queue->getExecutionTime());
+});
+
+it('does not apply the execution time of a previous crawl to a new queue', function () {
+    $queue = new ArrayCrawlQueue;
+    $queue->addExecutionTime(60);
+
+    $crawler = createCrawler()
+        ->fake(fullSiteFakes())
+        ->timeLimit(60);
+
+    $reason = $crawler->crawlQueue($queue)->start();
+
+    expectCrawledUrlCount(0);
+    expect($reason)->toBe(FinishReason::TimeLimitReached);
+
+    $reason = $crawler->crawlQueue(new ArrayCrawlQueue)->start();
+
+    expect($reason)->toBe(FinishReason::Completed);
+});
+
+it('counts the execution time of a crawl that ends with an exception', function () {
+    $queue = new ArrayCrawlQueue;
+
+    $crawler = Crawler::create('https://example.com')
+        ->fake(fullSiteFakes())
+        ->crawlQueue($queue)
+        ->timeLimit(5);
+
+    $crawler->onCrawled(function () use ($crawler) {
+        invade($crawler)->startedAt = time() - 5;
+
+        throw new RuntimeException('Something went wrong');
+    });
+
+    expect(fn () => $crawler->start())->toThrow(RuntimeException::class);
+
+    expect($crawler->getCurrentExecutionTime())->toBe(0);
+    expect($crawler->getTotalExecutionTime())->toBeGreaterThanOrEqual(5);
+    expect($queue->getExecutionTime())->toBeGreaterThanOrEqual(5);
+
+    expect($crawler->start())->toBe(FinishReason::TimeLimitReached);
+});
+
+it('ignores a redirect history header sent by the server', function () {
+    $handler = HandlerStack::create(new MockHandler([
+        new Response(200, [
+            'Content-Type' => 'text/html',
+            RedirectMiddleware::HISTORY_HEADER => 'x',
+            RedirectMiddleware::STATUS_HISTORY_HEADER => '301',
+        ], '<html><a href="/relative">Link</a></html>'),
+        new Response(200, [
+            'Content-Type' => 'text/html',
+            RedirectMiddleware::HISTORY_HEADER => 'https://other.example.org/page',
+        ], '<html>Relative</html>'),
+    ]));
+
+    $crawled = [];
+
+    Crawler::create('https://example.com', ['handler' => $handler])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[$url] = [
+                'foundOnUrl' => $response->foundOnUrl(),
+                'history' => $response->redirectHistory(),
+                'statusHistory' => $response->header(RedirectMiddleware::STATUS_HISTORY_HEADER),
+            ];
+        })
+        ->start();
+
+    expect($crawled)->toBe([
+        'https://example.com/' => ['foundOnUrl' => null, 'history' => [], 'statusHistory' => null],
+        'https://example.com/relative' => ['foundOnUrl' => 'https://example.com/', 'history' => [], 'statusHistory' => null],
+    ]);
+});
+
+it('only keeps the redirects it followed itself in the redirect history', function () {
+    $handler = HandlerStack::create(new MockHandler([
+        new Response(301, [
+            'Location' => 'https://example.com/new-page',
+            RedirectMiddleware::HISTORY_HEADER => 'https://other.example.org/first',
+        ]),
+        new Response(200, [
+            'Content-Type' => 'text/html',
+            RedirectMiddleware::HISTORY_HEADER => 'https://other.example.org/last',
+        ], '<html><a href="child">Link</a></html>'),
+        new Response(200, ['Content-Type' => 'text/html'], '<html>Child</html>'),
+    ]));
+
+    $crawled = [];
+
+    Crawler::create('https://example.com/old-page', ['handler' => $handler])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[$url] = [
+                'foundOnUrl' => $response->foundOnUrl(),
+                'history' => $response->redirectHistory(),
+            ];
+        })
+        ->start();
+
+    expect($crawled)->toBe([
+        'https://example.com/old-page' => ['foundOnUrl' => null, 'history' => ['https://example.com/new-page']],
+        'https://example.com/child' => ['foundOnUrl' => 'https://example.com/new-page', 'history' => []],
+    ]);
+});

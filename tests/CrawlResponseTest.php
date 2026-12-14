@@ -44,6 +44,12 @@ it('can get a dom crawler', function () {
     expect($dom->filter('h1')->text())->toBe('Test');
 });
 
+it('does not parse an xml body that has an internal dtd subset', function () {
+    $response = new CrawlResponse(new Response(200, [], '<?xml version="1.0"?><!DOCTYPE html [<!ENTITY title "Test">]><html><body><h1>&title;</h1></body></html>'));
+
+    expect($response->dom())->toHaveCount(0);
+});
+
 it('can determine if a response is successful', function () {
     expect((new CrawlResponse(new Response(200)))->isSuccessful())->toBeTrue();
     expect((new CrawlResponse(new Response(201)))->isSuccessful())->toBeTrue();

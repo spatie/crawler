@@ -1,6 +1,7 @@
 <?php
 
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlProgress;
@@ -266,12 +267,12 @@ it('keeps total and per execution limits when resuming after concurrent failures
     expect($crawler->start())->toBe(FinishReason::CrawlLimitReached);
     expect($crawler->getTotalCrawlCount())->toBe(4);
     expect($crawler->getCurrentCrawlCount())->toBe(1);
-    expect($crawler->getCrawlProgress()->urlsPending)->toBe(1);
+    expect($crawler->getCrawlProgress()->urlsPending)->toBe(0);
 
     expect($crawler->start())->toBe(FinishReason::CrawlLimitReached);
     expect($crawler->getTotalCrawlCount())->toBe(4);
     expect($crawler->getCurrentCrawlCount())->toBe(0);
-    expect($crawler->getCrawlProgress()->urlsPending)->toBe(1);
+    expect($crawler->getCrawlProgress()->urlsPending)->toBe(0);
 
     expect($failed)->toEqualCanonicalizing([
         TestServer::baseUrl().'/not-found-a',
@@ -299,6 +300,20 @@ it('respects robots.txt over real http', function () {
     $secretCrawls = array_filter($crawled, fn (string $url) => str_contains($url, '/secret'));
 
     expect($secretCrawls)->toBeEmpty();
+});
+
+it('reads robots.txt beyond the maximum response size of pages', function () {
+    $crawled = [];
+
+    Crawler::create(TestServer::baseUrl().'/link-to-secret')
+        ->maxResponseSizeInBytes(512)
+        ->depth(1)
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->start();
+
+    expect(array_filter($crawled, fn (string $url) => str_contains($url, '/secret')))->toBeEmpty();
 });
 
 it('respects depth limits with real http', function () {
@@ -334,6 +349,49 @@ it('exposes transfer stats on crawl response', function () {
     expect($stats->transferTimeInMs())->toBeGreaterThan(0);
 });
 
+it('releases the transfer stats once a request has been handled', function () {
+    $storedStats = [];
+
+    $crawler = Crawler::create(TestServer::baseUrl().'/link-to-404')
+        ->ignoreRobots()
+        ->concurrency(1);
+
+    $crawler
+        ->onCrawled(function (string $url) use ($crawler, &$storedStats) {
+            $storedStats[$url] = $crawler->getTransferStats($url);
+        })
+        ->onFailed(function (string $url) use ($crawler, &$storedStats) {
+            $storedStats[$url] = $crawler->getTransferStats($url);
+        })
+        ->start();
+
+    expect($storedStats)->toHaveCount(2);
+    expect($storedStats)->each->not->toBeNull();
+
+    expect(invade($crawler)->transferStats)->toBe([]);
+});
+
+it('does not keep the transfer stats of redirects', function () {
+    $stats = null;
+    $redirectStats = 'not_called';
+
+    $crawler = Crawler::create(TestServer::baseUrl().'/redirect-to-page1')
+        ->ignoreRobots()
+        ->depth(0)
+        ->concurrency(1);
+
+    $crawler
+        ->onCrawled(function (string $url, CrawlResponse $response) use ($crawler, &$stats, &$redirectStats) {
+            $stats = $response->transferStats();
+            $redirectStats = $crawler->getTransferStats(TestServer::baseUrl().'/page1');
+        })
+        ->start();
+
+    expect($stats)->toBeInstanceOf(TransferStatistics::class);
+    expect($redirectStats)->toBeNull();
+    expect(invade($crawler)->transferStats)->toBe([]);
+});
+
 it('applies custom guzzle middleware to requests', function () {
     $requestedUrls = [];
 
@@ -353,4 +411,168 @@ it('applies custom guzzle middleware to requests', function () {
 
     expect($requestedUrls)->toHaveCount(1);
     expect($requestedUrls[0])->toContain(TestServer::baseUrl());
+});
+
+it('exposes transfer stats for urls that are encoded differently by guzzle', function () {
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create(TestServer::baseUrl().'/link-to-unencoded-urls')
+        ->ignoreRobots()
+        ->concurrency(1)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[$url] = $response->transferStats();
+        })
+        ->onFailed(function (
+            string $url,
+            RequestException $exception,
+            CrawlProgress $progress,
+            ?string $foundOnUrl,
+            ?string $linkText,
+            ?ResourceType $resourceType,
+            ?TransferStatistics $transferStats,
+        ) use (&$failed) {
+            $failed[$url] = $transferStats;
+        })
+        ->start();
+
+    $crawledUrl = TestServer::baseUrl().'/page with space';
+    $failedUrl = TestServer::baseUrl().'/not found with space';
+
+    expect($crawled)->toHaveKey($crawledUrl);
+    expect($crawled[$crawledUrl])->toBeInstanceOf(TransferStatistics::class);
+    expect($crawled[$crawledUrl]->effectiveUri())->toBe(TestServer::baseUrl().'/page%20with%20space');
+
+    expect($failed)->toHaveKey($failedUrl);
+    expect($failed[$failedUrl])->toBeInstanceOf(TransferStatistics::class);
+    expect($failed[$failedUrl]->effectiveUri())->toBe(TestServer::baseUrl().'/not%20found%20with%20space');
+});
+
+it('exposes the transfer stats of the final request after a redirect', function () {
+    $stats = null;
+
+    Crawler::create(TestServer::baseUrl().'/redirect-to-page1')
+        ->ignoreRobots()
+        ->depth(0)
+        ->concurrency(1)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$stats) {
+            $stats = $response->transferStats();
+        })
+        ->start();
+
+    expect($stats)->toBeInstanceOf(TransferStatistics::class);
+    expect($stats->effectiveUri())->toBe(TestServer::baseUrl().'/page1');
+});
+
+it('does not buffer more than the maximum response size', function () {
+    $crawled = [];
+
+    Crawler::create(TestServer::baseUrl().'/large')
+        ->ignoreRobots()
+        ->depth(1)
+        ->concurrency(1)
+        ->maxResponseSizeInBytes(1024)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[parse_url($url, PHP_URL_PATH)] = [
+                strlen($response->body()),
+                $response->toPsrResponse()->getBody()->getSize(),
+            ];
+        })
+        ->start();
+
+    // The truncated page is still crawled and the link in its first bytes is followed.
+    expect($crawled)->toHaveKeys(['/large', '/page1']);
+    expect($crawled['/large'])->toBe([1024, 1024]);
+});
+
+it('applies its own maximum response size on a shared handler stack', function () {
+    $stack = HandlerStack::create();
+    $bodySizes = [];
+
+    foreach ([1024, 2048] as $maximumResponseSize) {
+        Crawler::create(TestServer::baseUrl().'/large', ['handler' => $stack])
+            ->ignoreRobots()
+            ->depth(0)
+            ->maxResponseSizeInBytes($maximumResponseSize)
+            ->onCrawled(function (string $url, CrawlResponse $response) use (&$bodySizes) {
+                $bodySizes[] = strlen($response->body());
+            })
+            ->start();
+    }
+
+    expect($bodySizes)->toBe([1024, 2048]);
+});
+
+it('applies the request timeout to the entire response when streaming', function () {
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create(TestServer::baseUrl().'/slow-body')
+        ->ignoreRobots()
+        ->depth(0)
+        ->stream()
+        ->requestTimeout(1)
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->onFailed(function (string $url) use (&$failed) {
+            $failed[] = $url;
+        })
+        ->start();
+
+    // The /slow-body endpoint needs 3 seconds to send its body.
+    expect($crawled)->toBeEmpty();
+    expect($failed)->toBe([TestServer::baseUrl().'/slow-body']);
+});
+
+it('stops a streamed response at the maximum response size', function () {
+    $bodies = [];
+
+    Crawler::create(TestServer::baseUrl().'/large-body')
+        ->ignoreRobots()
+        ->depth(1)
+        ->stream()
+        ->maxResponseSizeInBytes(1024)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$bodies) {
+            $bodies[parse_url($url, PHP_URL_PATH)] = $response->body();
+        })
+        ->start();
+
+    expect(strlen($bodies['/large-body']))->toBe(1024);
+    expect($bodies)->toHaveKey('/page1');
+});
+
+it('does not download the body of a response that allowedMimeTypes excludes', function () {
+    $bodySizes = [];
+
+    Crawler::create(TestServer::baseUrl().'/large-download')
+        ->ignoreRobots()
+        ->allowedMimeTypes(['text/html'])
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$bodySizes) {
+            $bodySizes[$url] = $response->toPsrResponse()->getBody()->getSize();
+        })
+        ->start();
+
+    expect($bodySizes)->toBe([TestServer::baseUrl().'/large-download' => 0]);
+});
+
+it('applies the request timeout to a whole redirect chain', function () {
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create(TestServer::baseUrl().'/slow-redirect-3')
+        ->ignoreRobots()
+        ->depth(0)
+        ->requestTimeout(1)
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->onFailed(function (string $url) use (&$failed) {
+            $failed[] = $url;
+        })
+        ->start();
+
+    // Every hop answers within the timeout, the chain as a whole does not
+    expect($crawled)->toBeEmpty();
+    expect($failed)->toBe([TestServer::baseUrl().'/slow-redirect-3']);
 });

@@ -14,11 +14,21 @@ class CollectUrlsObserver extends CrawlObserver
     /** @var array<CrawledUrl> */
     protected array $crawledUrls = [];
 
+    /** @var array<string, true> */
+    protected array $requestedUrls = [];
+
+    public function willCrawl(string $url, ?string $linkText, ?ResourceType $resourceType = null): void
+    {
+        $this->requestedUrls[$url] = true;
+    }
+
     public function crawled(
         string $url,
         CrawlResponse $response,
         CrawlProgress $progress,
     ): void {
+        unset($this->requestedUrls[$url]);
+
         $this->crawledUrls[] = new CrawledUrl(
             url: $url,
             status: $response->status(),
@@ -37,6 +47,16 @@ class CollectUrlsObserver extends CrawlObserver
         ?ResourceType $resourceType = null,
         ?TransferStatistics $transferStats = null,
     ): void {
+        // Malformed URLs are reported as failed without ever being requested,
+        // so limit() and the crawl queue's deduplication do not apply to them.
+        // Only collect failures of URLs that were requested, otherwise a
+        // crawled page decides how many URLs are kept in memory.
+        if (! isset($this->requestedUrls[$url])) {
+            return;
+        }
+
+        unset($this->requestedUrls[$url]);
+
         // Guzzle 8 removed getResponse() from the base RequestException; it now
         // lives only on its response-carrying subclasses. method_exists() keeps
         // this working across Guzzle 7 (where the base still has it) and 8, and

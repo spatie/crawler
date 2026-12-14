@@ -35,6 +35,10 @@ switch ($uri) {
         echo '<html><body><h1>Slow page</h1></body></html>';
         break;
 
+    case '/redirect-to-page1':
+        header('Location: /page1', true, 302);
+        break;
+
     case '/link-to-404':
         header('Content-Type: text/html');
         echo '<html><body><a href="/not-found">Broken link</a></body></html>';
@@ -47,6 +51,23 @@ switch ($uri) {
         echo '<a href="/not-found-b">Broken B</a>';
         echo '<a href="/page1">Page 1</a>';
         echo '</body></html>';
+        break;
+
+    case '/link-to-unencoded-urls':
+        header('Content-Type: text/html');
+        echo '<html><body>';
+        echo '<a href="/page with space">Page with space</a>';
+        echo '<a href="/not found with space">Broken link with space</a>';
+        echo '</body></html>';
+        break;
+
+    case '/page%20with%20space':
+        header('Content-Type: text/html');
+        echo '<html><body><h1>Page with space</h1></body></html>';
+        break;
+
+    case '/redirect-to-page1':
+        header('Location: /page1', true, 302);
         break;
 
     case '/link-to-secret':
@@ -79,9 +100,49 @@ switch ($uri) {
         echo '<html><body><h1>Deep 4</h1></body></html>';
         break;
 
+    case '/large':
+        header('Content-Type: text/html');
+        echo '<html><body><a href="/page1">Page 1</a>';
+        echo str_repeat('a', 1024 * 1024);
+        echo '</body></html>';
+        break;
+
     case '/robots.txt':
         header('Content-Type: text/plain');
-        echo "User-agent: *\nDisallow: /secret\n";
+        // Longer than a small maximum response size of pages
+        echo "User-agent: *\n".str_repeat("# This line only makes the file longer.\n", 40)."Disallow: /secret\n";
+        break;
+
+    case '/slow-body':
+        header('Content-Type: text/html');
+
+        while (ob_get_level() > 0) {
+            ob_end_flush();
+        }
+
+        for ($i = 0; $i < 6; $i++) {
+            echo ' ';
+            flush();
+            usleep(500_000);
+        }
+        break;
+
+    case '/large-body':
+        header('Content-Type: text/html');
+        echo '<html><body><a href="/page1">Page 1</a>'.str_repeat(' ', 1024 * 1024).'</body></html>';
+        break;
+
+    case '/large-download':
+        header('Content-Type: application/octet-stream');
+        echo str_repeat('x', 1024 * 1024);
+        break;
+
+    case '/slow-redirect-3':
+    case '/slow-redirect-2':
+    case '/slow-redirect-1':
+        usleep(400_000);
+        $hop = (int) substr($uri, -1);
+        header('Location: '.($hop > 1 ? '/slow-redirect-'.($hop - 1) : '/page1'), true, 302);
         break;
 
     default:

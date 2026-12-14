@@ -208,3 +208,21 @@ function namespacedSitemap(): string
    </url>
 </urlset>';
 }
+
+/**
+ * PHP hashes a string array key with `hash * 33 + byte`. "Ez", "FY" and "G8" add the same
+ * amount to that hash, so all URLs with a path that is made of these blocks get the same hash.
+ *
+ * @return array<int, string>
+ */
+function urlsWithArrayKeyHashes(int $count, bool $colliding): array
+{
+    $blocks = $colliding
+        ? ['0' => 'Ez', '1' => 'FY', '2' => 'G8']
+        : ['0' => 'Ez', '1' => 'FZ', '2' => 'Ga'];
+
+    return array_map(
+        fn (int $number) => 'https://example.com/'.strtr(str_pad(base_convert((string) $number, 10, 3), 11, '0', STR_PAD_LEFT), $blocks),
+        range(0, $count - 1),
+    );
+}

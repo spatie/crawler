@@ -98,6 +98,21 @@ it('can collect urls with internalOnly', function () {
     expect($collectedUrls)->not->toContain('https://other.com');
 });
 
+it('does not let a link with user info hide the same url without user info', function () {
+    $urls = Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<html><body><a href="https://nobody:x@example.com/page">Comment</a><a href="/page">Page</a></body></html>',
+            'https://example.com/page' => '<html><body><a href="/page/child">Child</a></body></html>',
+            'https://example.com/page/child' => '<html><body>Child</body></html>',
+        ])
+        ->ignoreRobots()
+        ->internalOnly()
+        ->foundUrls();
+
+    expect(findUrl($urls, 'https://example.com/page')?->status)->toBe(200);
+    expect(findUrl($urls, 'https://example.com/page/child')?->status)->toBe(200);
+});
+
 function findUrl(array $urls, string $targetUrl): ?CrawledUrl
 {
     foreach ($urls as $url) {
@@ -108,3 +123,44 @@ function findUrl(array $urls, string $targetUrl): ?CrawledUrl
 
     return null;
 }
+
+it('collects urls that failed', function () {
+    $urls = Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<html><body><a href="/missing">Missing</a></body></html>',
+        ])
+        ->ignoreRobots()
+        ->foundUrls();
+
+    expect($urls)->toHaveCount(2);
+
+    $missing = findUrl($urls, 'https://example.com/missing');
+    expect($missing)->not->toBeNull();
+    expect($missing->status)->toBe(404);
+    expect($missing->foundOnUrl)->toBe('https://example.com/');
+});
+
+it('does not collect malformed urls', function () {
+    $failed = [];
+
+    $urls = Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<html><body><a href="https:///AfyaVzw">Invalid</a><a href="//:invalid">Invalid</a><a href="/valid">Valid</a></body></html>',
+            'https://example.com/valid' => '<html><body><a href="https:///AfyaVzw">Invalid</a></body></html>',
+        ])
+        ->ignoreRobots()
+        ->onFailed(function (string $url) use (&$failed) {
+            $failed[] = $url;
+        })
+        ->foundUrls();
+
+    $collectedUrls = array_map(fn (CrawledUrl $url) => $url->url, $urls);
+
+    expect($collectedUrls)->toEqualCanonicalizing([
+        'https://example.com/',
+        'https://example.com/valid',
+    ]);
+
+    expect($failed)->toContain('https:///AfyaVzw');
+    expect($failed)->toContain('//:invalid');
+});

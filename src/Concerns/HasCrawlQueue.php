@@ -23,27 +23,41 @@ trait HasCrawlQueue
 
     public function addToCrawlQueue(CrawlUrl $crawlUrl): self
     {
+        if (strlen($crawlUrl->url) > $this->maximumUrlLength) {
+            return $this;
+        }
+
+        $url = $this->normalizeUrlForCrawling($crawlUrl->url);
+
+        // The pending URLs already fill the total crawl limit, so this URL would never be crawled
+        $totalCrawlLimit = $this->getTotalCrawlLimit();
+        if (! is_null($totalCrawlLimit) && $this->getTotalCrawlCount() + $this->crawlQueue->getPendingUrlCount() >= $totalCrawlLimit) {
+            return $this;
+        }
+
         if ($this->getCrawlQueue()->has($crawlUrl->url)) {
             return $this;
         }
 
-        if ($this->matchesAlwaysCrawl($crawlUrl->url)) {
+        if ($this->matchesAlwaysCrawl($url)) {
             $this->crawlQueue->add($crawlUrl);
 
             return $this;
         }
 
-        if ($this->matchesNeverCrawl($crawlUrl->url)) {
+        if ($this->matchesNeverCrawl($url)) {
             return $this;
         }
 
-        if ($this->respectRobots && $this->robotsTxt !== null) {
-            if (! $this->robotsTxt->allows($crawlUrl->url, $this->getUserAgent())) {
-                return $this;
-            }
+        // The crawled site decides how long this check takes, so once the crawl has to stop
+        // it is left to getCrawlRequests(), which checks the limits before every url.
+        $mustStop = $this->isInterrupted() || $this->reachedTimeLimits();
+
+        if (! $mustStop && ! $this->isAllowedByRobotsTxt($url)) {
+            return $this;
         }
 
-        if (! $this->getCrawlProfile()->shouldCrawl($crawlUrl->url)) {
+        if (! $this->getCrawlProfile()->shouldCrawl($url)) {
             return $this;
         }
 

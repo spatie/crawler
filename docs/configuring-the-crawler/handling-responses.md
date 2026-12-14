@@ -5,7 +5,7 @@ weight: 5
 
 ## Maximum response size
 
-Most HTML pages are quite small, but the crawler could accidentally pick up on large files such as PDFs and MP3s. To keep memory usage low, the crawler will only use responses that are smaller than 2 MB. If a response becomes larger than 2 MB while streaming, the crawler will stop streaming it and assume an empty response body.
+Most HTML pages are quite small, but the crawler could accidentally pick up on large files such as PDFs and MP3s. To keep memory usage low, the crawler will only use responses that are smaller than 2 MB. When a response becomes larger than 2 MB, the crawler stops downloading it and uses the first 2 MB.
 
 You can change the maximum response size using the `maxResponseSizeInBytes` method.
 

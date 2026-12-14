@@ -5,15 +5,25 @@ namespace Spatie\Crawler\Concerns;
 use Exception;
 use GuzzleHttp\Client;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\FnStream;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\Utils;
+use GuzzleHttp\RedirectMiddleware;
 use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
 use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\UriInterface;
+use Spatie\Crawler\CrawlProfiles\CrawlInternalUrls;
 use Spatie\Crawler\Faking\FakeHandler;
+use Spatie\Crawler\LimitedCookieJar;
 
 trait ConfiguresRequests
 {
@@ -40,6 +50,9 @@ trait ConfiguresRequests
     protected ?string $cookieDomain = null;
 
     protected array $queryParameters = [];
+
+    /** @var array<int, string> */
+    protected array $credentialHosts = [];
 
     protected ?string $userAgent = null;
 
@@ -135,6 +148,22 @@ trait ConfiguresRequests
         return $this;
     }
 
+    /**
+     * Also send the credentials to these hosts. By default they only go to the
+     * hosts that internalOnly() would crawl.
+     *
+     * @param  array<int, string>  $hosts
+     */
+    public function sendCredentialsToHosts(array $hosts): self
+    {
+        $this->credentialHosts = array_merge(
+            $this->credentialHosts,
+            array_map(strtolower(...), $hosts),
+        );
+
+        return $this;
+    }
+
     public function queryParameters(array $parameters): self
     {
         $this->queryParameters = array_merge($this->queryParameters, $parameters);
@@ -175,15 +204,15 @@ trait ConfiguresRequests
 
         $options[RequestOptions::HEADERS] = $options[RequestOptions::HEADERS] ?? [];
 
-        if ($this->userAgent !== null) {
-            $options[RequestOptions::HEADERS]['User-Agent'] = $this->userAgent;
+        // A user agent is no secret, so every host receives it, also one set with headers()
+        foreach ($this->extraHeaders as $name => $value) {
+            if (strcasecmp($name, 'User-Agent') === 0) {
+                $options[RequestOptions::HEADERS]['User-Agent'] = $value;
+            }
         }
 
-        if (! empty($this->extraHeaders)) {
-            $options[RequestOptions::HEADERS] = array_merge(
-                $options[RequestOptions::HEADERS],
-                $this->extraHeaders,
-            );
+        if ($this->userAgent !== null) {
+            $options[RequestOptions::HEADERS]['User-Agent'] = $this->userAgent;
         }
 
         if ($this->connectTimeout !== null) {
@@ -192,18 +221,6 @@ trait ConfiguresRequests
 
         if ($this->requestTimeout !== null) {
             $options[RequestOptions::TIMEOUT] = $this->requestTimeout;
-        }
-
-        if ($this->basicAuthUsername !== null) {
-            $options[RequestOptions::AUTH] = [
-                $this->basicAuthUsername,
-                $this->basicAuthPassword,
-            ];
-        }
-
-        if ($this->authToken !== null) {
-            $options[RequestOptions::HEADERS] = $options[RequestOptions::HEADERS] ?? [];
-            $options[RequestOptions::HEADERS]['Authorization'] = trim($this->authTokenType.' '.$this->authToken);
         }
 
         if ($this->verifySsl === false) {
@@ -219,11 +236,18 @@ trait ConfiguresRequests
                 $this->cookies,
                 $this->cookieDomain,
             );
-            $options[RequestOptions::COOKIES] = $cookieJar;
-        }
+            $cookies = iterator_to_array($cookieJar);
 
-        if (! empty($this->queryParameters)) {
-            $options[RequestOptions::QUERY] = $this->queryParameters;
+            // Like the other credentials, the cookies of an https crawl are not sent over http
+            if (strtolower((string) parse_url($this->baseUrl, PHP_URL_SCHEME)) === 'https') {
+                foreach ($cookies as $cookie) {
+                    $cookie->setSecure(true);
+                }
+            }
+
+            $options[RequestOptions::COOKIES] = new LimitedCookieJar(cookieArray: $cookies);
+        } elseif (($options[RequestOptions::COOKIES] ?? null) === true) {
+            $options[RequestOptions::COOKIES] = new LimitedCookieJar;
         }
 
         if ($this->streamResponses) {
@@ -232,23 +256,55 @@ trait ConfiguresRequests
 
         $throttle = $this->throttle;
         $options[RequestOptions::ON_STATS] = function (TransferStats $stats) use ($throttle) {
-            $this->setTransferStats((string) $stats->getEffectiveUri(), $stats);
-
             if ($throttle !== null) {
                 $throttle->recordResponseTime($stats->getTransferTime());
             }
         };
 
+        $allowRedirects = $options[RequestOptions::ALLOW_REDIRECTS] ?? true;
+
+        // Guzzle follows redirects on its own, so every redirect target is
+        // checked against the crawl scope before it is requested.
+        if ($allowRedirects === true || (is_array($allowRedirects) && $allowRedirects !== [])) {
+            $allowRedirects = is_array($allowRedirects) ? $allowRedirects : [];
+            $onRedirect = $allowRedirects['on_redirect'] ?? null;
+
+            $allowRedirects['on_redirect'] = function (RequestInterface $request, ResponseInterface $response, UriInterface $uri) use ($onRedirect): void {
+                $this->guardRedirect($request, $response, $uri);
+
+                if ($onRedirect !== null) {
+                    $onRedirect($request, $response, $uri);
+                }
+            };
+
+            $options[RequestOptions::ALLOW_REDIRECTS] = $allowRedirects;
+        }
+
         $existingHandler = $options['handler'] ?? null;
 
+        // Clone a stack supplied by the caller, so that the retry and
+        // custom middleware pushed below stay with this crawl instead of
+        // piling up on a stack that other crawlers or clients may share.
         $stack = $existingHandler instanceof HandlerStack
-            ? $existingHandler
+            ? clone $existingHandler
             : HandlerStack::create($existingHandler);
 
         if ($this->fakes !== null) {
             $stack = HandlerStack::create(new FakeHandler($this->fakes));
             $options[RequestOptions::HTTP_ERRORS] = false;
+        } else {
+            // A remote server can send Guzzle's redirect history headers itself.
+            // Strip them from every response before the redirect middleware
+            // adds its own entries, so the history only lists redirects that
+            // were really followed. Removing first avoids stacking it when a
+            // handler stack is reused for another crawl.
+            $stack->remove('strip_redirect_history');
+            $stack->push($this->createStripRedirectHistoryMiddleware(), 'strip_redirect_history');
         }
+
+        // Pushed below the redirect middleware, so every hop of a redirect is
+        // checked again before credentials are added to it.
+        $stack->push(Middleware::mapRequest($this->addCredentials(...)), 'credentials');
 
         if ($this->retryTimes > 0) {
             $stack->push($this->createRetryMiddleware(), 'retry');
@@ -258,11 +314,176 @@ trait ConfiguresRequests
             $stack->push($middleware, $name);
         }
 
+        $stack->push($this->createResponseSizeLimitMiddleware(), 'response_size_limit');
+
+        // Guzzle restarts the timeout for every redirect hop and retry. One
+        // deadline for all of them keeps a chain of slow redirects from
+        // holding a URL for a multiple of the request timeout.
+        $timeout = (float) ($options[RequestOptions::TIMEOUT] ?? 0);
+
+        if ($timeout > 0) {
+            $budget = $timeout * ($this->retryTimes + 1);
+
+            $stack->unshift(fn (callable $handler) => function (RequestInterface $request, array $options) use ($handler, $budget) {
+                $options['crawler_deadline'] ??= microtime(true) + $budget;
+
+                return $handler($request, $options);
+            }, 'request_deadline');
+
+            $stack->push(fn (callable $handler) => function (RequestInterface $request, array $options) use ($handler, $timeout) {
+                $remaining = ($options['crawler_deadline'] ?? INF) - microtime(true);
+
+                if ($remaining <= 0) {
+                    return Create::rejectionFor(new RequestException('The request timeout was used up by its redirects and retries', $request));
+                }
+
+                $options[RequestOptions::TIMEOUT] = min($options[RequestOptions::TIMEOUT] ?? $timeout, $remaining);
+
+                return $handler($request, $options);
+            }, 'request_timeout');
+        }
+
         $options['handler'] = $stack;
 
         $this->client = new Client($options);
 
         return $this->client;
+    }
+
+    protected function guardRedirect(RequestInterface $request, ResponseInterface $response, UriInterface $uri): void
+    {
+        if (strlen((string) $uri) > $this->maximumUrlLength) {
+            throw new RequestException("Redirect was not followed because its URL is longer than {$this->maximumUrlLength} bytes", $request);
+        }
+
+        $url = (string) $uri->withFragment('');
+
+        if (! $this->isInCrawlScope($url)) {
+            throw new BadResponseException("Redirect to `{$url}` is not allowed by the crawl scope", $request, $response);
+        }
+    }
+
+    protected function createStripRedirectHistoryMiddleware(): callable
+    {
+        return Middleware::mapResponse(
+            fn (ResponseInterface $response): ResponseInterface => $response
+                ->withoutHeader(RedirectMiddleware::HISTORY_HEADER)
+                ->withoutHeader(RedirectMiddleware::STATUS_HISTORY_HEADER),
+        );
+    }
+
+    /**
+     * Extra headers, authentication and query parameters are meant for the
+     * crawled site only. They are added to each request, including every
+     * redirect hop, whose URL belongs to that site, so a linked or redirected
+     * host never receives them. An https crawl does not send them over http.
+     */
+    protected function addCredentials(RequestInterface $request): RequestInterface
+    {
+        $uri = $request->getUri();
+
+        if (! $this->mayReceiveCredentials($uri)) {
+            return $request;
+        }
+
+        foreach ($this->extraHeaders as $name => $value) {
+            $request = $request->withHeader($name, $value);
+        }
+
+        if ($this->authToken !== null) {
+            $request = $request->withHeader('Authorization', trim($this->authTokenType.' '.$this->authToken));
+        }
+
+        if ($this->basicAuthUsername !== null) {
+            $request = $request->withHeader(
+                'Authorization',
+                'Basic '.base64_encode($this->basicAuthUsername.':'.$this->basicAuthPassword),
+            );
+        }
+
+        if (! empty($this->queryParameters)) {
+            $request = $request->withUri(Uri::withQueryValues($uri, $this->queryParameters));
+        }
+
+        return $request;
+    }
+
+    protected function mayReceiveCredentials(UriInterface $uri): bool
+    {
+        $baseScheme = strtolower((string) parse_url($this->baseUrl, PHP_URL_SCHEME));
+
+        if ($baseScheme === 'https' && $uri->getScheme() !== 'https') {
+            return false;
+        }
+
+        if (in_array(strtolower($uri->getHost()), $this->credentialHosts, true)) {
+            return true;
+        }
+
+        $site = new CrawlInternalUrls($this->baseUrl, $this->matchWww, $this->includeSubdomains);
+
+        return $site->shouldCrawl((string) $uri);
+    }
+
+    protected function createResponseSizeLimitMiddleware(): callable
+    {
+        return fn (callable $handler) => function (RequestInterface $request, array $options) use ($handler) {
+            if (isset($options[RequestOptions::SINK])) {
+                return $handler($request, $options);
+            }
+
+            // A streamed response would go to Guzzle's stream handler, where the
+            // request timeout stops at the headers and a slow server can hold the
+            // body for as long as it likes. Downloading into the sink below keeps
+            // the timeout on the whole response, and memory at most the limit.
+            $options[RequestOptions::STREAM] = false;
+
+            // A buffered response is stored in full, decoded, before the crawler
+            // reads its first byte. This sink refuses data beyond the maximum
+            // response size, which makes the handler end the transfer. A request
+            // can bring its own limit, like the one of robots.txt.
+            $ownLimit = $options['crawler_maximum_response_size'] ?? null;
+            $limit = max(0, $ownLimit ?? $this->getMaximumResponseSize());
+
+            $buffer = Utils::streamFor(fopen('php://temp', 'r+'));
+            $sink = FnStream::decorate($buffer, [
+                'write' => function (string $data) use ($buffer, &$limit): int {
+                    return $buffer->write(substr($data, 0, max(0, $limit - (int) $buffer->getSize())));
+                },
+            ]);
+            $options[RequestOptions::SINK] = $sink;
+
+            // The body of a page that allowedMimeTypes() excludes is never read,
+            // so it is not downloaded either.
+            $onHeaders = $options[RequestOptions::ON_HEADERS] ?? null;
+            $options[RequestOptions::ON_HEADERS] = function (ResponseInterface $response) use ($onHeaders, $ownLimit, &$limit): void {
+                if ($ownLimit === null && ! $this->isMimeTypeAllowedToParse($response->getHeaderLine('Content-Type'))) {
+                    $limit = 0;
+                }
+
+                if ($onHeaders !== null) {
+                    $onHeaders($response);
+                }
+            };
+
+            return $handler($request, $options)->then(null, function (mixed $reason) use ($buffer, &$limit) {
+                // Guzzle 8 removed getResponse() from the base RequestException.
+                $response = $reason instanceof RequestException && method_exists($reason, 'getResponse')
+                    ? $reason->getResponse()
+                    : null;
+
+                if ($response === null || $buffer->getSize() < $limit) {
+                    return Create::rejectionFor($reason);
+                }
+
+                // The handler reports the full sink as a failed write. The crawler
+                // never reads past the limit, so what was buffered is the
+                // response it would have seen anyway.
+                $buffer->rewind();
+
+                return $response->withBody($buffer);
+            });
+        };
     }
 
     protected function createRetryMiddleware(): callable

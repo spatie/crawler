@@ -19,6 +19,8 @@ Crawler::create('https://example.com')
 
 A depth of 0 means only the start URL will be crawled. A depth of 1 means the start URL and any pages it links to, and so on.
 
+The depth of a page is the smallest number of links needed to reach it from the start URL. To guarantee this, the crawler waits for all requests of one depth to finish before it starts the requests of the next depth when a depth limit is set.
+
 ## Crawl and time limits
 
 The crawl behavior can be controlled with these options:
@@ -54,6 +56,12 @@ Crawler::create('https://example.com')
     ->limit(5)
     ->start();
 ```
+
+Once the crawled and pending URLs together reach the total limit, newly discovered URLs are no longer added to the queue, as they would never be crawled. This keeps the queue from growing beyond the limit.
+
+## URL length
+
+URLs longer than 8192 bytes are not crawled. They are not added to the queue, and a redirect to such a URL is not followed: the redirecting URL is reported as failed.
 
 ## Using the current crawl limit
 
@@ -97,6 +105,8 @@ Crawler::create('https://example.com')
     ->timeLimitPerExecution(30)
     ->start();
 ```
+
+Like the total crawl limit, the total time limit is based on the information in the queue. The built-in `ArrayCrawlQueue` keeps track of the time spent by every execution, so `timeLimit()` also applies when you resume a crawl with a new crawler instance. When using a [custom crawl queue](/docs/crawler/v9/advanced-usage/using-a-custom-crawl-queue), it must implement the `TracksExecutionTime` interface for this to work.
 
 ## Combining limits
 

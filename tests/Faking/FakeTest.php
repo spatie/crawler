@@ -1,5 +1,6 @@
 <?php
 
+use GuzzleHttp\Exception\RequestException;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlResponse;
 
@@ -156,4 +157,34 @@ it('can use internalOnly with fake', function () {
     expect($crawled)->toContain('https://example.com/');
     expect($crawled)->toContain('https://example.com/page');
     expect($crawled)->not->toContain('https://other.com');
+});
+
+it('does not follow a faked redirect that leaves the crawl scope', function () {
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<html><body><a href="/out">Out</a><a href="/moved">Moved</a></body></html>',
+            'https://example.com/out' => CrawlResponse::fake('', 302, ['Location' => 'https://other.example.org/page']),
+            'https://example.com/moved' => CrawlResponse::fake('', 301, ['Location' => 'https://example.com/new']),
+            'https://example.com/new' => '<html><body>New</body></html>',
+            'https://other.example.org/page' => '<html><body>Other site</body></html>',
+        ])
+        ->ignoreRobots()
+        ->internalOnly()
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[$url] = $response->body();
+        })
+        ->onFailed(function (string $url, RequestException $exception) use (&$failed) {
+            $failed[$url] = $exception->getMessage();
+        })
+        ->start();
+
+    expect($crawled)->toHaveKey('https://example.com/moved');
+    expect($crawled['https://example.com/moved'])->toBe('<html><body>New</body></html>');
+    expect($crawled)->not->toHaveKey('https://example.com/out');
+    expect($failed)->toBe([
+        'https://example.com/out' => 'Redirect to `https://other.example.org/page` is not allowed by the crawl scope',
+    ]);
 });

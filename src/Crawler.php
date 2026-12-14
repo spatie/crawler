@@ -5,9 +5,14 @@ namespace Spatie\Crawler;
 use Exception;
 use Generator;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Pool;
 use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Utils;
+use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
+use InvalidArgumentException;
+use Psr\Http\Message\StreamInterface;
 use Spatie\Browsershot\Browsershot;
 use Spatie\Crawler\Concerns\ConfiguresRequests;
 use Spatie\Crawler\Concerns\HasCrawlLimits;
@@ -17,6 +22,7 @@ use Spatie\Crawler\Concerns\HasCrawlScope;
 use Spatie\Crawler\CrawlObservers\CollectUrlsObserver;
 use Spatie\Crawler\CrawlObservers\CrawlObserverCollection;
 use Spatie\Crawler\CrawlQueues\ArrayCrawlQueue;
+use Spatie\Crawler\CrawlQueues\TracksExecutionTime;
 use Spatie\Crawler\Enums\FinishReason;
 use Spatie\Crawler\Enums\ResourceType;
 use Spatie\Crawler\Exceptions\InvalidCrawlRequestHandler;
@@ -41,9 +47,20 @@ class Crawler
 
     public const DEFAULT_USER_AGENT = '*';
 
+    // RFC 9309 requires crawlers to parse at least the first 500 KiB of a robots.txt
+    protected const MAXIMUM_ROBOTS_TXT_SIZE = 1024 * 500;
+
     protected string $baseUrl;
 
     protected int $maximumResponseSize = 1024 * 1024 * 2;
+
+    /**
+     * Every queued URL is kept in memory until the crawl ends, so the crawl
+     * limits only bound memory usage when the length of a URL is bounded as
+     * well. RFC 9110 recommends supporting URIs of at least 8000 octets, and
+     * common web servers reject request lines that are longer than this.
+     */
+    protected int $maximumUrlLength = 8192;
 
     protected ?int $maximumDepth = null;
 
@@ -287,13 +304,17 @@ class Crawler
 
         $this->totalUrlCount = $this->crawlQueue->getProcessedUrlCount();
 
+        if ($this->crawlQueue instanceof TracksExecutionTime) {
+            $this->executionTime = $this->crawlQueue->getExecutionTime();
+        }
+
         $client = $this->buildClient();
 
         $this->resolveScope();
 
-        if ($this->respectRobots) {
-            $this->robotsTxt = $this->createRobotsTxt($client);
-        }
+        $this->robotsTxt = $this->respectRobots && $this->isInCrawlScope($this->baseUrl)
+            ? $this->createRobotsTxt($client)
+            : null;
 
         $this->addToCrawlQueue(new CrawlUrl($this->baseUrl));
 
@@ -311,11 +332,10 @@ class Crawler
 
             $this->crawlObservers->finishedCrawling($finishReason, $this->getCrawlProgress());
 
-            $this->executionTime += time() - $this->startedAt;
-            $this->startedAt = null;
-
             return $finishReason;
         } finally {
+            $this->recordExecutionTime();
+
             $this->unregisterSignalHandlers();
         }
     }
@@ -388,6 +408,21 @@ class Crawler
     public function getAllowedMimeTypes(): array
     {
         return $this->allowedMimeTypes;
+    }
+
+    public function isMimeTypeAllowedToParse(string $contentType): bool
+    {
+        if ($contentType === '' || $this->allowedMimeTypes === []) {
+            return true;
+        }
+
+        foreach ($this->allowedMimeTypes as $allowedType) {
+            if (stristr($contentType, $allowedType) !== false) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function getDefaultScheme(): string
@@ -511,8 +546,8 @@ class Crawler
         ) {
             $pool = new Pool($client, $this->getCrawlRequests(), [
                 'concurrency' => $this->concurrency,
-                'fulfilled' => new $this->crawlRequestFulfilledClass($this),
-                'rejected' => new $this->crawlRequestFailedClass($this),
+                'fulfilled' => $this->forgetTransferStatsAfter(new $this->crawlRequestFulfilledClass($this)),
+                'rejected' => $this->forgetTransferStatsAfter(new $this->crawlRequestFailedClass($this)),
             ]);
 
             $promise = $pool->promise();
@@ -521,28 +556,97 @@ class Crawler
         }
     }
 
+    /**
+     * The transfer stats of a request are only needed by its handler. Keeping
+     * them any longer would make memory usage grow with every crawled URL.
+     */
+    protected function forgetTransferStatsAfter(callable $handler): \Closure
+    {
+        return function (mixed $result, mixed $index) use ($handler): void {
+            try {
+                $handler($result, $index);
+            } finally {
+                unset($this->transferStats[$this->crawlQueue->getUrlById($index)->url]);
+            }
+        };
+    }
+
+    protected function recordExecutionTime(): void
+    {
+        $currentExecutionTime = $this->getCurrentExecutionTime();
+
+        $this->executionTime += $currentExecutionTime;
+        $this->startedAt = null;
+
+        if ($this->crawlQueue instanceof TracksExecutionTime) {
+            $this->crawlQueue->addExecutionTime($currentExecutionTime);
+        }
+    }
+
     protected function createRobotsTxt(Client $client): RobotsTxt
     {
         try {
             $parsed = parse_url($this->baseUrl);
             $robotsUrl = ($parsed['scheme'] ?? 'https').'://'.($parsed['host'] ?? '').(isset($parsed['port']) ? ':'.$parsed['port'] : '').'/robots.txt';
-            $response = $client->get($robotsUrl);
-            $content = (string) $response->getBody();
+            // robots.txt has its own size limit; one cut to the page limit could
+            // lose rules or end in a rule that matches more than the site meant.
+            $response = $client->get($robotsUrl, [
+                'crawler_maximum_response_size' => self::MAXIMUM_ROBOTS_TXT_SIZE + 1,
+            ]);
 
-            return new RobotsTxt($content);
+            return new RobotsTxt($this->readRobotsTxt($response->getBody()));
         } catch (Exception $exception) {
             return new RobotsTxt('');
         }
     }
 
+    protected function readRobotsTxt(StreamInterface $bodyStream): string
+    {
+        if ($bodyStream->isSeekable()) {
+            $bodyStream->rewind();
+        }
+
+        $content = Utils::copyToString($bodyStream, self::MAXIMUM_ROBOTS_TXT_SIZE + 1);
+
+        if (strlen($content) <= self::MAXIMUM_ROBOTS_TXT_SIZE) {
+            return $content;
+        }
+
+        // Ignore everything from the line that crosses the limit: a rule
+        // that is cut short would match more URLs than the site intended.
+        return substr($content, 0, (int) strrpos($content, "\n"));
+    }
+
+    protected function isAllowedByRobotsTxt(string $url): bool
+    {
+        if (! $this->respectRobots || $this->robotsTxt === null) {
+            return true;
+        }
+
+        return $this->robotsTxt->allows($url, $this->getUserAgent());
+    }
+
     protected function getCrawlRequests(): Generator
     {
+        $depthOfThisPool = null;
+
         while (
             $this->shouldStop === false &&
             $this->reachedCrawlLimits() === false &&
             $this->reachedTimeLimits() === false &&
             $crawlUrl = $this->crawlQueue->getPendingUrl()
         ) {
+            // A URL keeps the depth of the first page that links to it. With a depth
+            // limit that must be its shortest path, so a deeper request may only start
+            // once every shallower one has been handled and its links are in the queue.
+            if ($this->maximumDepth !== null) {
+                $depthOfThisPool ??= $crawlUrl->depth;
+
+                if ($crawlUrl->depth > $depthOfThisPool) {
+                    break;
+                }
+            }
+
             if ($this->shouldStopCallback !== null && ($this->shouldStopCallback)($this)) {
                 $this->shouldStop = true;
 
@@ -555,11 +659,32 @@ class Crawler
                 continue;
             }
 
-            $shouldCrawl = $this->matchesAlwaysCrawl($crawlUrl->url)
-                || $this->getCrawlProfile()->shouldCrawl($crawlUrl->url);
+            $url = $this->normalizeUrlForCrawling($crawlUrl->url);
+
+            $shouldCrawl = $this->matchesAlwaysCrawl($url)
+                || ($this->isAllowedByRobotsTxt($url) && $this->getCrawlProfile()->shouldCrawl($url));
 
             if (! $shouldCrawl) {
                 $this->crawlQueue->markAsProcessed($crawlUrl);
+
+                continue;
+            }
+
+            try {
+                $request = new Request('GET', $crawlUrl->url);
+            } catch (InvalidArgumentException $exception) {
+                // URLs from custom parsers, custom queues or the start URL may be
+                // rejected by PSR-7. Fail that URL instead of the whole crawl.
+                $this->crawlQueue->markAsProcessed($crawlUrl);
+
+                $exception = new RequestException(
+                    "Malformed URL `{$crawlUrl->url}`: {$exception->getMessage()}",
+                    new Request('GET', ''),
+                    previous: $exception,
+                );
+
+                $this->recordFailed();
+                $this->crawlObservers->crawlFailed($crawlUrl, $exception, $this->getCrawlProgress());
 
                 continue;
             }
@@ -570,7 +695,20 @@ class Crawler
             $this->currentUrlCount++;
             $this->crawlQueue->markAsProcessed($crawlUrl);
 
-            yield $crawlUrl->id => new Request('GET', $crawlUrl->url);
+            yield $crawlUrl->id => function (array $options) use ($crawlUrl, $request) {
+                // Guzzle reports stats per hop, under a URI that can be spelled
+                // differently than the crawl URL (encoding, redirects). Storing
+                // them under the crawl URL lets the handlers find the last hop.
+                $options[RequestOptions::ON_STATS] = function (TransferStats $stats) use ($crawlUrl) {
+                    $this->setTransferStats($crawlUrl->url, $stats);
+
+                    if ($this->throttle !== null) {
+                        $this->throttle->recordResponseTime($stats->getTransferTime());
+                    }
+                };
+
+                return $this->client->sendAsync($request, $options);
+            };
         }
     }
 

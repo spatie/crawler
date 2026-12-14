@@ -11,12 +11,15 @@ class CrawlInternalUrls implements CrawlProfile
         protected bool $matchWww = false,
         protected bool $includeSubdomains = false,
     ) {
-        $this->baseHost = parse_url($baseUrl, PHP_URL_HOST) ?? $baseUrl;
+        $host = parse_url($baseUrl, PHP_URL_HOST);
+
+        $this->baseHost = strtolower(is_string($host) ? $host : $baseUrl);
     }
 
     public function shouldCrawl(string $url): bool
     {
         $host = parse_url($url, PHP_URL_HOST);
+        $host = is_string($host) ? strtolower($host) : null;
 
         if ($this->baseHost === $host) {
             return true;
@@ -28,6 +31,10 @@ class CrawlInternalUrls implements CrawlProfile
 
         $strippedBase = $this->stripWww($this->baseHost);
         $strippedHost = $this->stripWww($host ?? '');
+
+        if ($strippedBase === '') {
+            return false;
+        }
 
         if ($this->matchWww && $strippedBase === $strippedHost) {
             return true;
