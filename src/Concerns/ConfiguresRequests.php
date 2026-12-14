@@ -7,6 +7,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Cookie\CookieJar;
 use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\RequestOptions;
@@ -289,6 +290,10 @@ trait ConfiguresRequests
 
     protected function guardRedirect(RequestInterface $request, ResponseInterface $response, UriInterface $uri): void
     {
+        if (strlen((string) $uri) > $this->maximumUrlLength) {
+            throw new RequestException("Redirect was not followed because its URL is longer than {$this->maximumUrlLength} bytes", $request);
+        }
+
         $url = (string) $uri->withFragment('');
 
         if (! $this->isInCrawlScope($url)) {

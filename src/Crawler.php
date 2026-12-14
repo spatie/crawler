@@ -51,6 +51,14 @@ class Crawler
 
     protected int $maximumResponseSize = 1024 * 1024 * 2;
 
+    /**
+     * Every queued URL is kept in memory until the crawl ends, so the crawl
+     * limits only bound memory usage when the length of a URL is bounded as
+     * well. RFC 9110 recommends supporting URIs of at least 8000 octets, and
+     * common web servers reject request lines that are longer than this.
+     */
+    protected int $maximumUrlLength = 8192;
+
     protected ?int $maximumDepth = null;
 
     protected bool $respectRobots = true;

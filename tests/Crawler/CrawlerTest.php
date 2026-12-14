@@ -20,6 +20,8 @@ use Spatie\Crawler\Test\TestClasses\CrawlLogger;
 use Spatie\Crawler\Test\TestClasses\Log;
 use Spatie\Crawler\UrlParsers\UrlParser;
 use stdClass;
+use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Handler\MockHandler;
 
 beforeEach(function () {
     Log::reset();
@@ -910,3 +912,113 @@ function regularUrls(): array
         ['url' => 'https://example.com/dir/subdir/link6', 'foundOn' => 'https://example.com/dir/link5'],
     ];
 }
+
+it('does not queue urls that are longer than the maximum url length', function (string $page, array $configuration) {
+    $crawled = [];
+
+    $crawler = Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com/' => $page,
+            'https://example.com/short' => 'Short',
+        ])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        });
+
+    foreach ($configuration as $method) {
+        $crawler->{$method}();
+    }
+
+    $reason = $crawler->start();
+
+    expect($reason)->toBe(FinishReason::Completed);
+    expect($crawled)->toBe(['https://example.com/', 'https://example.com/short']);
+    expect($crawler->getCrawlQueue()->getUrlCount())->toBe(2);
+})->with([
+    'link' => [
+        '<a href="/long?'.str_repeat('a', 8192).'">Long</a><a href="/short">Short</a>',
+        [],
+    ],
+    'resource' => [
+        '<img src="/long?'.str_repeat('a', 8192).'"><a href="/short">Short</a>',
+        ['extractAll'],
+    ],
+    'sitemap' => [
+        '<urlset><url><loc>https://example.com/long?'.str_repeat('a', 8192).'</loc></url><url><loc>https://example.com/short</loc></url></urlset>',
+        ['parseSitemaps'],
+    ],
+]);
+
+it('queues urls up to the maximum url length', function () {
+    $longUrl = 'https://example.com/long?'.str_repeat('a', 8192 - strlen('https://example.com/long?'));
+
+    $crawled = [];
+
+    Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com/' => '<a href="'.$longUrl.'">Long</a>',
+            $longUrl => 'Long',
+        ])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->start();
+
+    expect($crawled)->toBe(['https://example.com/', $longUrl]);
+});
+
+it('does not follow a redirect to a url that is longer than the maximum url length', function () {
+    $handler = new MockHandler([
+        new Response(302, ['Location' => '/long?'.str_repeat('a', 8192)]),
+        new Response(200, ['Content-Type' => 'text/html'], 'Long page'),
+    ]);
+
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create('https://example.com', ['handler' => $handler])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->onFailed(function (string $url, RequestException $exception) use (&$failed) {
+            $failed[$url] = $exception->getMessage();
+        })
+        ->start();
+
+    expect($crawled)->toBe([]);
+    expect($failed)->toBe(['https://example.com/' => 'Redirect was not followed because its URL is longer than 8192 bytes']);
+
+    // The redirect target was never requested.
+    expect($handler->count())->toBe(1);
+});
+
+it('still calls a custom on_redirect callback when following a redirect', function () {
+    $handler = new MockHandler([
+        new Response(301, ['Location' => 'https://example.com/new-page']),
+        new Response(200, ['Content-Type' => 'text/html'], 'New page'),
+    ]);
+
+    $redirectedTo = [];
+    $crawled = [];
+
+    Crawler::create('https://example.com', [
+        'handler' => $handler,
+        'allow_redirects' => [
+            'track_redirects' => true,
+            'on_redirect' => function ($request, $response, $uri) use (&$redirectedTo) {
+                $redirectedTo[] = (string) $uri;
+            },
+        ],
+    ])
+        ->ignoreRobots()
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->start();
+
+    expect($redirectedTo)->toBe(['https://example.com/new-page']);
+    expect($crawled)->toBe(['https://example.com/']);
+});

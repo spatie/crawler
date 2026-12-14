@@ -209,3 +209,35 @@ function getClientConfig(Crawler $crawler): array
 
     return $client->getConfig();
 }
+
+it('keeps the default redirect settings when the client enables redirects', function () {
+    $handler = new MockHandler([
+        new Response(302, ['Location' => 'https://example.com/new-page']),
+        new Response(200, ['Content-Type' => 'text/html'], 'New page'),
+    ]);
+
+    $crawler = Crawler::create('https://example.com', [
+        'handler' => $handler,
+        RequestOptions::ALLOW_REDIRECTS => true,
+    ]);
+
+    $buildClient = new ReflectionMethod($crawler, 'buildClient');
+    $response = $buildClient->invoke($crawler)->get('https://example.com/');
+
+    expect($response->getStatusCode())->toBe(200);
+    expect((string) $handler->getLastRequest()->getUri())->toBe('https://example.com/new-page');
+});
+
+it('does not follow redirects when the client disables them', function (mixed $allowRedirects) {
+    $crawler = Crawler::create('https://example.com', [
+        RequestOptions::ALLOW_REDIRECTS => $allowRedirects,
+    ]);
+
+    $config = getClientConfig($crawler);
+
+    expect($config[RequestOptions::ALLOW_REDIRECTS])->toBe($allowRedirects);
+})->with([
+    'false' => [false],
+    'empty array' => [[]],
+]);
+

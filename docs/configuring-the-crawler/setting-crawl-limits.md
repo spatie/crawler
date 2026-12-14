@@ -59,6 +59,10 @@ Crawler::create('https://example.com')
 
 Once the crawled and pending URLs together reach the total limit, newly discovered URLs are no longer added to the queue, as they would never be crawled. This keeps the queue from growing beyond the limit.
 
+## URL length
+
+URLs longer than 8192 bytes are not crawled. They are not added to the queue, and a redirect to such a URL is not followed: the redirecting URL is reported as failed.
+
 ## Using the current crawl limit
 
 The `limitPerExecution()` method limits how many URLs will be crawled in a single execution. This is especially useful when [crawling across multiple requests](/docs/crawler/v9/advanced-usage/crawling-across-requests). This code will process 5 pages with each execution, without a total limit of pages to crawl.
