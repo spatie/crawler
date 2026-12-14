@@ -100,3 +100,21 @@ it('should extract urls from nested url elements in document order', function ()
         'https://example.com/link4',
     ]);
 });
+
+it('extracts urls with colliding array key hashes as fast as other urls', function () {
+    $extractUrls = function (array $urls) {
+        $entries = implode('', array_map(fn (string $url) => "<url><loc>{$url}</loc></url>", $urls));
+        $startedAt = microtime(true);
+
+        $extractedUrls = (new SitemapUrlParser)->extractUrls("<urlset>{$entries}</urlset>", 'https://example.com/sitemap.xml');
+
+        return [count($extractedUrls), microtime(true) - $startedAt];
+    };
+
+    [$count, $seconds] = $extractUrls(urlsWithArrayKeyHashes(30_000, colliding: false));
+    [$collidingCount, $collidingSeconds] = $extractUrls(urlsWithArrayKeyHashes(30_000, colliding: true));
+
+    expect($count)->toBe(30_000);
+    expect($collidingCount)->toBe(30_000);
+    expect($collidingSeconds)->toBeLessThan($seconds * 5);
+});

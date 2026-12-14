@@ -93,3 +93,77 @@ it('can remove all processed urls from the pending urls', function () {
 
     expect($pendingUrlCount)->toBe(1);
 });
+
+it('uses the normalized url as id', function () {
+    $crawlUrl = new CrawlUrl('https://Example.com:443/page/');
+
+    $this->crawlQueue->add($crawlUrl);
+
+    expect($crawlUrl->id)->toBe('https://example.com/page');
+    expect($this->crawlQueue->getUrlById($crawlUrl->id))->toBe($crawlUrl);
+});
+
+it('can be continued after it was serialized', function () {
+    $this->crawlQueue
+        ->add(new CrawlUrl('https://example.com/processed'))
+        ->add(new CrawlUrl('https://example.com/pending'));
+
+    $this->crawlQueue->markAsProcessed(new CrawlUrl('https://example.com/processed'));
+
+    $crawlQueue = unserialize(serialize($this->crawlQueue));
+
+    expect($crawlQueue->has('https://example.com/processed'))->toBeTrue();
+    expect($crawlQueue->hasAlreadyBeenProcessed(new CrawlUrl('https://example.com/processed')))->toBeTrue();
+    expect($crawlQueue->getUrlById('https://example.com/pending')->url)->toBe('https://example.com/pending');
+
+    $crawlQueue->add(new CrawlUrl('https://example.com/pending'));
+    $crawlQueue->markAsProcessed($crawlQueue->getPendingUrl());
+
+    expect($crawlQueue->getUrlCount())->toBe(2);
+    expect($crawlQueue->hasPendingUrls())->toBeFalse();
+});
+
+it('can be continued after it was serialized with the normalized urls as keys', function () {
+    $processed = new CrawlUrl('https://example.com/processed', id: 'https://example.com/processed');
+    $pending = new CrawlUrl('https://example.com/pending', id: 'https://example.com/pending');
+
+    // This is how earlier versions stored the urls
+    (function () use ($processed, $pending) {
+        $this->urls = [$processed->id => $processed, $pending->id => $pending];
+        $this->pendingUrls = [$pending->id => $pending];
+    })->call($this->crawlQueue);
+
+    $crawlQueue = unserialize(serialize($this->crawlQueue));
+
+    expect($crawlQueue->has('https://example.com/processed'))->toBeTrue();
+    expect($crawlQueue->hasAlreadyBeenProcessed(new CrawlUrl('https://example.com/processed')))->toBeTrue();
+    expect($crawlQueue->getUrlById('https://example.com/pending')->url)->toBe('https://example.com/pending');
+
+    $crawlQueue->add(new CrawlUrl('https://example.com/pending'));
+    $crawlQueue->markAsProcessed($crawlQueue->getPendingUrl());
+
+    expect($crawlQueue->getUrlCount())->toBe(2);
+    expect($crawlQueue->hasPendingUrls())->toBeFalse();
+});
+
+it('adds urls with colliding array key hashes as fast as other urls', function () {
+    $addUrls = function (array $urls) {
+        $crawlQueue = new ArrayCrawlQueue;
+        $startedAt = microtime(true);
+
+        foreach ($urls as $url) {
+            if (! $crawlQueue->has($url)) {
+                $crawlQueue->add(new CrawlUrl($url));
+            }
+        }
+
+        return [$crawlQueue->getPendingUrlCount(), microtime(true) - $startedAt];
+    };
+
+    [$count, $seconds] = $addUrls(urlsWithArrayKeyHashes(20_000, colliding: false));
+    [$collidingCount, $collidingSeconds] = $addUrls(urlsWithArrayKeyHashes(20_000, colliding: true));
+
+    expect($count)->toBe(20_000);
+    expect($collidingCount)->toBe(20_000);
+    expect($collidingSeconds)->toBeLessThan($seconds * 10);
+});

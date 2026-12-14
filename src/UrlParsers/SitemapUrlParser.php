@@ -18,11 +18,16 @@ class SitemapUrlParser implements UrlParser
         $urls = [];
         $seen = [];
 
+        // PHP's hash of a string array key is predictable, so a sitemap can list URLs
+        // that all get the same hash, and every lookup then compares all of them.
+        // Hashing the key with a random seed first keeps lookups at constant time.
+        $seed = random_int(PHP_INT_MIN, PHP_INT_MAX);
+
         // A single step, so that libxml finds the elements in document order. It has to
         // sort the result of `url/loc` when `<url>` elements are nested, in quadratic time.
         $locXPath = '//*[local-name()="loc"][parent::*[local-name()="url" or local-name()="sitemap"]]';
 
-        $domCrawler->filterXPath($locXPath)->each(function (DomCrawler $node) use (&$urls, &$seen) {
+        $domCrawler->filterXPath($locXPath)->each(function (DomCrawler $node) use (&$urls, &$seen, $seed) {
             $url = trim($node->text());
 
             if (! $url) {
@@ -35,11 +40,13 @@ class SitemapUrlParser implements UrlParser
                 return;
             }
 
-            if (isset($seen[$url])) {
+            $key = hash('xxh128', $url, options: ['seed' => $seed]);
+
+            if (isset($seen[$key])) {
                 return;
             }
 
-            $seen[$url] = true;
+            $seen[$key] = true;
 
             try {
                 new Uri($url);

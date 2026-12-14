@@ -38,6 +38,11 @@ class LinkUrlParser implements UrlParser
 
         $this->remainingUrlBytes = self::MAX_URL_BYTES_PER_PAGE;
 
+        // PHP's hash of a string array key is predictable, so a page can list URLs
+        // that all get the same hash, and every lookup then compares all of them.
+        // Hashing the key with a random seed first keeps lookups at constant time.
+        $seed = random_int(PHP_INT_MIN, PHP_INT_MAX);
+
         foreach ($this->resourceTypes as $resourceType) {
             $extracted = match ($resourceType) {
                 ResourceType::Link => $this->extractLinks($domCrawler, $baseUrl),
@@ -48,7 +53,7 @@ class LinkUrlParser implements UrlParser
             };
 
             foreach ($extracted as $extractedUrl) {
-                $key = $extractedUrl->url.'|'.$extractedUrl->resourceType->value;
+                $key = hash('xxh128', $extractedUrl->url.'|'.$extractedUrl->resourceType->value, options: ['seed' => $seed]);
 
                 if (isset($seen[$key])) {
                     continue;

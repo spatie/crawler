@@ -319,3 +319,21 @@ it('does not search the namespaces of an xml page when extracting open graph ima
     // Takes several seconds when every element is searched for the "og" and "twitter" prefixes
     expect($elapsed)->toBeLessThan(1.0);
 });
+
+it('extracts urls with colliding array key hashes as fast as other urls', function () {
+    $extractUrls = function (array $urls) {
+        $links = implode('', array_map(fn (string $url) => "<a href=\"{$url}\">link</a>", $urls));
+        $startedAt = microtime(true);
+
+        $extractedUrls = (new LinkUrlParser)->extractUrls("<html><body>{$links}</body></html>", 'https://example.com');
+
+        return [count($extractedUrls), microtime(true) - $startedAt];
+    };
+
+    [$count, $seconds] = $extractUrls(urlsWithArrayKeyHashes(30_000, colliding: false));
+    [$collidingCount, $collidingSeconds] = $extractUrls(urlsWithArrayKeyHashes(30_000, colliding: true));
+
+    expect($count)->toBe(30_000);
+    expect($collidingCount)->toBe(30_000);
+    expect($collidingSeconds)->toBeLessThan($seconds * 5);
+});
