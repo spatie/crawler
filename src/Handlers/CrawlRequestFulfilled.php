@@ -15,6 +15,7 @@ use Spatie\Crawler\CrawlerRobots;
 use Spatie\Crawler\CrawlResponse;
 use Spatie\Crawler\CrawlUrl;
 use Spatie\Crawler\Enums\ResourceType;
+use Symfony\Component\Process\Exception\ProcessFailedException;
 use Throwable;
 
 class CrawlRequestFulfilled
@@ -81,21 +82,32 @@ class CrawlRequestFulfilled
             $response = $response->withBody(Utils::streamFor($body));
         }
 
+        $baseUrl = $this->getBaseUrl($response, $crawlUrl);
+
+        $extractedUrls = [];
+
+        if ($robots->mayFollow()) {
+            try {
+                $extractedUrls = $this->crawler->getUrlParser()->extractUrls($body, $baseUrl);
+            } catch (Throwable $throwable) {
+                // Anything thrown here would leave the request pool and abort the
+                // whole crawl, so an unparseable body only fails its own URL.
+                $request = new Request('GET', $crawlUrl->url);
+                $exception = new RequestException($throwable->getMessage(), $request, previous: $throwable);
+
+                $this->crawler->recordFailed();
+                $this->crawler->getCrawlObservers()->crawlFailed($crawlUrl, $exception, $this->crawler->getCrawlProgress());
+
+                return;
+            }
+        }
+
         $crawlResponse = $this->createCrawlResponse($response, $crawlUrl, $body);
 
         if ($robots->mayIndex()) {
             $this->crawler->recordCrawled();
             $this->crawler->getCrawlObservers()->crawled($crawlUrl, $crawlResponse, $this->crawler->getCrawlProgress());
         }
-
-        if (! $robots->mayFollow()) {
-            return;
-        }
-
-        $baseUrl = $this->getBaseUrl($response, $crawlUrl);
-
-        $urlParser = $this->crawler->getUrlParser();
-        $extractedUrls = $urlParser->extractUrls($body, $baseUrl);
 
         $maximumDepth = $this->crawler->getMaximumDepth();
 
