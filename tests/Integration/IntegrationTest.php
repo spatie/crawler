@@ -1,6 +1,7 @@
 <?php
 
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlProgress;
@@ -12,7 +13,6 @@ use Spatie\Crawler\Throttlers\AdaptiveThrottle;
 use Spatie\Crawler\Throttlers\FixedDelayThrottle;
 use Spatie\Crawler\Throttlers\Throttle;
 use Spatie\Crawler\TransferStatistics;
-use GuzzleHttp\HandlerStack;
 
 beforeAll(function () {
     TestServer::start();
@@ -576,4 +576,3 @@ it('applies the request timeout to a whole redirect chain', function () {
     expect($crawled)->toBeEmpty();
     expect($failed)->toBe([TestServer::baseUrl().'/slow-redirect-3']);
 });
-

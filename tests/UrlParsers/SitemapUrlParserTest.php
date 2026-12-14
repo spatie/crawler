@@ -144,7 +144,6 @@ it('should parse a sitemap with a doctype that has no internal subset', function
     expect($urls[0]->url)->toBe('https://example.com/link1');
 });
 
-
 it('should not extract a loc that contains other elements', function (string $sitemap) {
     $urls = (new SitemapUrlParser)->extractUrls($sitemap, 'https://example.com/sitemap.xml');
 

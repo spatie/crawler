@@ -1,8 +1,10 @@
 <?php
 
+use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\RequestOptions;
@@ -12,8 +14,6 @@ use Spatie\Crawler\Exceptions\MissingJavaScriptRenderer;
 use Spatie\Crawler\JavaScriptRenderers\CloudflareRenderer;
 use Spatie\Crawler\JavaScriptRenderers\JavaScriptRenderer;
 use Spatie\Crawler\JavaScriptRenderers\ReportsFinalUrl;
-use GuzzleHttp\Handler\MockHandler;
-use GuzzleHttp\Client;
 
 it('can use a custom javascript renderer', function () {
     $renderer = new class implements JavaScriptRenderer

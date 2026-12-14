@@ -1,11 +1,11 @@
 <?php
 
+use GuzzleHttp\Exception\RequestException;
 use Spatie\Crawler\CrawledUrl;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlObservers\CrawlObserver;
 use Spatie\Crawler\CrawlProgress;
 use Spatie\Crawler\CrawlResponse;
-use GuzzleHttp\Exception\RequestException;
 use Spatie\Crawler\Enums\FinishReason;
 use Spatie\Crawler\UrlParsers\LinkUrlParser;
 
