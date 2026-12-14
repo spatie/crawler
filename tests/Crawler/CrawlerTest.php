@@ -442,6 +442,38 @@ test('profile crawls a domain and its subdomains', function () {
     }
 });
 
+test('profiles do not treat an unparsable or empty base url as an empty host', function (string $baseUrl) {
+    $urls = [
+        'http://intranet.corp./payroll',
+        'http://example.com./',
+        'http://www./',
+        'mailto:someone@example.com',
+    ];
+
+    $profiles = [
+        new CrawlSubdomains($baseUrl),
+        new CrawlInternalUrls($baseUrl, matchWww: true, includeSubdomains: true),
+    ];
+
+    foreach ($profiles as $profile) {
+        foreach ($urls as $url) {
+            expect($profile->shouldCrawl($url))->toBeFalse();
+        }
+    }
+})->with([
+    'customer.test./page:99999',
+    'customer.test.://',
+    'http://',
+    '',
+]);
+
+test('internal urls profile does not treat a bare www base host as an empty host', function () {
+    $profile = new CrawlInternalUrls('http://www./', matchWww: true, includeSubdomains: true);
+
+    expect($profile->shouldCrawl('http://www./'))->toBeTrue();
+    expect($profile->shouldCrawl('http://intranet.corp./payroll'))->toBeFalse();
+});
+
 it('crawls subdomains', function () {
     createCrawler()
         ->fake(fullSiteFakes())
