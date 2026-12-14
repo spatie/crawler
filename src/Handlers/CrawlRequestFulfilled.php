@@ -124,7 +124,7 @@ class CrawlRequestFulfilled
                 try {
                     $request = new Request('GET', $extractedUrl->url);
                 } catch (Exception) {
-                    $request = new Request('GET', $baseUrl);
+                    $request = new Request('GET', $crawlUrl->url);
                 }
 
                 $exception = new RequestException(

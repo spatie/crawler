@@ -28,6 +28,34 @@ it('marks urls with vertical tab as malformed', function () {
     expect($malformed[0]->malformedReason)->toBe('URL contains control characters');
 });
 
+it('marks urls that cannot be turned into a request as malformed', function (string $href, string $reason) {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><body><a href="'.$href.'">bad link</a><a href="https://example.com/normal">normal</a></body></html>';
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    $malformed = array_values(array_filter($urls, fn ($u) => $u->isMalformed()));
+    expect($malformed)->toHaveCount(1);
+    expect($malformed[0]->url)->toBe($href);
+    expect($malformed[0]->linkText)->toBe('bad link');
+    expect($malformed[0]->malformedReason)->toBe($reason);
+
+    $normalUrls = array_values(array_filter($urls, fn ($u) => ! $u->isMalformed()));
+    expect($normalUrls)->toHaveCount(1);
+    expect($normalUrls[0]->url)->toBe('https://example.com/normal');
+})->with([
+    'port with a sign' => ['https://example.com:+443/path', 'Unable to parse URI: https://example.com:+443/path'],
+    'space in the host' => ['https://exa mple.com/path', 'Invalid host: exa mple.com'],
+]);
+
+it('does not mark links with other schemes as malformed', function () {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><body><a href="mailto:in fo@exa mple.com">mail</a><a href="ftp://exa mple.com/">ftp</a></body></html>';
+
+    expect($parser->extractUrls($html, 'https://example.com'))->toBeEmpty();
+});
+
 it('normalizes dot segments in extracted urls', function () {
     $parser = new LinkUrlParser;
 

@@ -2,6 +2,8 @@
 
 namespace Spatie\Crawler\UrlParsers;
 
+use GuzzleHttp\Psr7\Uri;
+use InvalidArgumentException;
 use Spatie\Crawler\Enums\ResourceType;
 use Spatie\Crawler\ExtractedUrl;
 use Symfony\Component\DomCrawler\Crawler as DomCrawler;
@@ -36,6 +38,15 @@ class SitemapUrlParser implements UrlParser
             }
 
             $seen[$url] = true;
+
+            try {
+                new Uri($url);
+            } catch (InvalidArgumentException $exception) {
+                $urls[] = new ExtractedUrl(url: $url, resourceType: ResourceType::Link, malformedReason: $exception->getMessage());
+
+                return;
+            }
+
             $urls[] = new ExtractedUrl(url: $url, resourceType: ResourceType::Link);
         });
 

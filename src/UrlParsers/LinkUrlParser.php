@@ -206,6 +206,17 @@ class LinkUrlParser implements UrlParser
             $linkText = mb_strcut($linkText, 0, 4000, 'UTF-8');
         }
 
+        try {
+            new Uri($uri);
+        } catch (InvalidArgumentException $exception) {
+            return new ExtractedUrl(
+                url: $link->getNode()->getAttribute('href'),
+                linkText: $linkText ?: null,
+                resourceType: ResourceType::Link,
+                malformedReason: $exception->getMessage(),
+            );
+        }
+
         return new ExtractedUrl(
             url: $uri,
             linkText: $linkText ?: null,

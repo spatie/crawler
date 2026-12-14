@@ -5,11 +5,13 @@ namespace Spatie\Crawler;
 use Exception;
 use Generator;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Pool;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
+use InvalidArgumentException;
 use Psr\Http\Message\StreamInterface;
 use Spatie\Browsershot\Browsershot;
 use Spatie\Crawler\Concerns\ConfiguresRequests;
@@ -647,13 +649,30 @@ class Crawler
                 continue;
             }
 
+            try {
+                $request = new Request('GET', $crawlUrl->url);
+            } catch (InvalidArgumentException $exception) {
+                // URLs from custom parsers, custom queues or the start URL may be
+                // rejected by PSR-7. Fail that URL instead of the whole crawl.
+                $this->crawlQueue->markAsProcessed($crawlUrl);
+
+                $exception = new RequestException(
+                    "Malformed URL `{$crawlUrl->url}`: {$exception->getMessage()}",
+                    new Request('GET', ''),
+                    previous: $exception,
+                );
+
+                $this->recordFailed();
+                $this->crawlObservers->crawlFailed($crawlUrl, $exception, $this->getCrawlProgress());
+
+                continue;
+            }
+
             $this->crawlObservers->willCrawl($crawlUrl);
 
             $this->totalUrlCount++;
             $this->currentUrlCount++;
             $this->crawlQueue->markAsProcessed($crawlUrl);
-
-            $request = new Request('GET', $crawlUrl->url);
 
             yield $crawlUrl->id => function (array $options) use ($crawlUrl, $request) {
                 // Guzzle reports stats per hop, under a URI that can be spelled

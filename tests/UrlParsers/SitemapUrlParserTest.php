@@ -1,6 +1,7 @@
 <?php
 
 use Spatie\Crawler\Test\TestClasses\Log;
+use Spatie\Crawler\UrlParsers\SitemapUrlParser;
 
 beforeEach(function () {
     Log::reset();
@@ -56,4 +57,24 @@ it('should extract urls from sitemaps through sitemap index', function () {
         ['url' => 'https://example.com/link2', 'foundOn' => 'https://example.com/sitemap2.xml'],
         ['url' => 'https://example.com/link3', 'foundOn' => 'https://example.com/sitemap2.xml'],
     ])->each->toBeCrawledOnce();
+});
+
+it('should mark urls that cannot be turned into a request as malformed', function () {
+    $sitemap = '<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+   <url>
+       <loc>https://example.com:+443/link1</loc>
+   </url>
+   <url>
+       <loc>https://example.com/link1</loc>
+   </url>
+</urlset>';
+
+    $urls = (new SitemapUrlParser)->extractUrls($sitemap, 'https://example.com/sitemap.xml');
+
+    expect($urls)->toHaveCount(2);
+    expect($urls[0]->url)->toBe('https://example.com:+443/link1');
+    expect($urls[0]->malformedReason)->toBe('Unable to parse URI: https://example.com:+443/link1');
+    expect($urls[1]->url)->toBe('https://example.com/link1');
+    expect($urls[1]->isMalformed())->toBeFalse();
 });
