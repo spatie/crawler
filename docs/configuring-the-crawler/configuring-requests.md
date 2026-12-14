@@ -135,6 +135,8 @@ Crawler::create('https://example.com')
 
 The first argument is an array of cookie names and values. The second argument is the domain the cookies belong to.
 
+Cookies that are set by the crawled sites are kept for the duration of the crawl, in a cookie jar that is shared by all hosts. To keep a site from filling it up, responses can store at most 50 cookies per domain and 3,000 cookies in total. Only the first 50 `Set-Cookie` headers of a response are used, and cookies larger than 4,096 bytes are ignored. If you need different behaviour, pass your own cookie jar using the `cookies` [client option](#custom-guzzle-client-options).
+
 ## Query parameters
 
 You can append query parameters to every request the crawler makes using the `queryParameters` method. This is useful for passing API keys or other parameters that need to be present on every request.

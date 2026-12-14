@@ -8,6 +8,8 @@ use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\RequestOptions;
 use Psr\Http\Message\RequestInterface;
 use Spatie\Crawler\Crawler;
+use Spatie\Crawler\CrawlResponse;
+use Spatie\Crawler\LimitedCookieJar;
 
 it('can set basic auth credentials', function () {
     $crawler = Crawler::create('https://example.com')
@@ -62,6 +64,50 @@ it('can set cookies', function () {
 
     expect($config[RequestOptions::COOKIES])->toBeInstanceOf(CookieJar::class);
     expect($config[RequestOptions::COOKIES]->getCookieByName('session')->getValue())->toBe('abc123');
+});
+
+it('limits the cookies that responses can store', function () {
+    $config = getClientConfig(Crawler::create('https://example.com'));
+
+    expect($config[RequestOptions::COOKIES])->toBeInstanceOf(LimitedCookieJar::class);
+
+    $config = getClientConfig(Crawler::create('https://example.com')->cookies(['session' => 'abc123'], 'example.com'));
+
+    expect($config[RequestOptions::COOKIES])->toBeInstanceOf(LimitedCookieJar::class);
+});
+
+it('does not replace a custom cookie jar', function () {
+    $cookieJar = new CookieJar;
+
+    $config = getClientConfig(Crawler::create('https://example.com', [RequestOptions::COOKIES => $cookieJar]));
+
+    expect($config[RequestOptions::COOKIES])->toBe($cookieJar);
+
+    $config = getClientConfig(Crawler::create('https://example.com', [RequestOptions::COOKIES => false]));
+
+    expect($config[RequestOptions::COOKIES])->toBeFalse();
+});
+
+it('limits the cookies that are stored during a crawl', function () {
+    $setCookieHeaders = fn (string $page) => array_map(fn (int $number) => "{$page}{$number}=value", range(1, 20));
+
+    $crawler = Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => CrawlResponse::fake(
+                '<a href="/page1">1</a><a href="/page2">2</a><a href="/page3">3</a>',
+                headers: ['Content-Type' => 'text/html', 'Set-Cookie' => $setCookieHeaders('home')],
+            ),
+            'https://example.com/page1' => CrawlResponse::fake('Page 1', headers: ['Set-Cookie' => $setCookieHeaders('first')]),
+            'https://example.com/page2' => CrawlResponse::fake('Page 2', headers: ['Set-Cookie' => $setCookieHeaders('second')]),
+            'https://example.com/page3' => CrawlResponse::fake('Page 3', headers: ['Set-Cookie' => $setCookieHeaders('third')]),
+        ]);
+
+    $crawler->start();
+
+    $cookieJar = invade($crawler)->client->getConfig(RequestOptions::COOKIES);
+
+    expect($cookieJar)->toHaveCount(50);
+    expect($cookieJar->getCookieByName('home1'))->not->toBeNull();
 });
 
 it('can set query parameters', function () {

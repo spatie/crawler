@@ -18,6 +18,7 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\UriInterface;
 use Spatie\Crawler\Faking\FakeHandler;
+use Spatie\Crawler\LimitedCookieJar;
 
 trait ConfiguresRequests
 {
@@ -223,7 +224,9 @@ trait ConfiguresRequests
                 $this->cookies,
                 $this->cookieDomain,
             );
-            $options[RequestOptions::COOKIES] = $cookieJar;
+            $options[RequestOptions::COOKIES] = new LimitedCookieJar(cookieArray: iterator_to_array($cookieJar));
+        } elseif (($options[RequestOptions::COOKIES] ?? null) === true) {
+            $options[RequestOptions::COOKIES] = new LimitedCookieJar;
         }
 
         if (! empty($this->queryParameters)) {
