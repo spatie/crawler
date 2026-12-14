@@ -1,7 +1,12 @@
 <?php
 
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\RequestOptions;
+use Psr\Http\Message\RequestInterface;
 use Spatie\Crawler\Crawler;
 
 it('can set basic auth credentials', function () {
@@ -154,6 +159,47 @@ it('can remove a default client option with null', function () {
 
     expect($config)->not->toHaveKey(RequestOptions::CONNECT_TIMEOUT);
     expect($config[RequestOptions::TIMEOUT])->toBe(10);
+});
+
+it('does not leak middleware into other crawlers that share a handler stack', function () {
+    $mockHandler = new MockHandler([
+        new Response(200, [], 'Tenant A'),
+        new Response(200, [], 'Tenant B'),
+    ]);
+
+    $stack = HandlerStack::create($mockHandler);
+
+    Crawler::create('https://tenant-a.example', ['handler' => $stack])
+        ->ignoreRobots()
+        ->middleware(Middleware::mapRequest(
+            fn (RequestInterface $request) => $request->withHeader('X-Api-Key', 'tenant-a-secret')
+        ), 'api-key')
+        ->start();
+
+    expect($mockHandler->getLastRequest()->getHeader('X-Api-Key'))->toBe(['tenant-a-secret']);
+
+    Crawler::create('https://tenant-b.example', ['handler' => $stack])
+        ->ignoreRobots()
+        ->start();
+
+    expect((string) $mockHandler->getLastRequest()->getUri())->toBe('https://tenant-b.example/');
+    expect($mockHandler->getLastRequest()->hasHeader('X-Api-Key'))->toBeFalse();
+});
+
+it('does not pile up retry middleware on a shared handler stack', function () {
+    $mockHandler = new MockHandler(array_fill(0, 6, new Response(500)));
+
+    $stack = HandlerStack::create($mockHandler);
+
+    foreach (range(1, 2) as $attempt) {
+        Crawler::create('https://example.com', ['handler' => $stack])
+            ->ignoreRobots()
+            ->retry(1, 0)
+            ->start();
+    }
+
+    // Each crawl sends the request once and retries it once.
+    expect($mockHandler->count())->toBe(2);
 });
 
 function getClientConfig(Crawler $crawler): array

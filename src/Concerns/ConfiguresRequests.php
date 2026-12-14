@@ -262,8 +262,11 @@ trait ConfiguresRequests
 
         $existingHandler = $options['handler'] ?? null;
 
+        // Clone a stack supplied by the caller, so that the retry and
+        // custom middleware pushed below stay with this crawl instead of
+        // piling up on a stack that other crawlers or clients may share.
         $stack = $existingHandler instanceof HandlerStack
-            ? $existingHandler
+            ? clone $existingHandler
             : HandlerStack::create($existingHandler);
 
         if ($this->fakes !== null) {
