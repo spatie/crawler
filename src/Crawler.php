@@ -20,6 +20,7 @@ use Spatie\Crawler\Concerns\HasCrawlScope;
 use Spatie\Crawler\CrawlObservers\CollectUrlsObserver;
 use Spatie\Crawler\CrawlObservers\CrawlObserverCollection;
 use Spatie\Crawler\CrawlQueues\ArrayCrawlQueue;
+use Spatie\Crawler\CrawlQueues\TracksExecutionTime;
 use Spatie\Crawler\Enums\FinishReason;
 use Spatie\Crawler\Enums\ResourceType;
 use Spatie\Crawler\Exceptions\InvalidCrawlRequestHandler;
@@ -301,6 +302,10 @@ class Crawler
 
         $this->totalUrlCount = $this->crawlQueue->getProcessedUrlCount();
 
+        if ($this->crawlQueue instanceof TracksExecutionTime) {
+            $this->executionTime = $this->crawlQueue->getExecutionTime();
+        }
+
         $client = $this->buildClient();
 
         $this->resolveScope();
@@ -325,11 +330,10 @@ class Crawler
 
             $this->crawlObservers->finishedCrawling($finishReason, $this->getCrawlProgress());
 
-            $this->executionTime += time() - $this->startedAt;
-            $this->startedAt = null;
-
             return $finishReason;
         } finally {
+            $this->recordExecutionTime();
+
             $this->unregisterSignalHandlers();
         }
     }
@@ -548,6 +552,18 @@ class Crawler
                 unset($this->transferStats[$this->crawlQueue->getUrlById($index)->url]);
             }
         };
+    }
+
+    protected function recordExecutionTime(): void
+    {
+        $currentExecutionTime = $this->getCurrentExecutionTime();
+
+        $this->executionTime += $currentExecutionTime;
+        $this->startedAt = null;
+
+        if ($this->crawlQueue instanceof TracksExecutionTime) {
+            $this->crawlQueue->addExecutionTime($currentExecutionTime);
+        }
     }
 
     protected function createRobotsTxt(Client $client): RobotsTxt

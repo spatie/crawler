@@ -55,6 +55,20 @@ The `getUrlCount()` and `getPendingUrlCount()` methods are used by the `CrawlPro
 
 The `getPendingUrl()` method should return the pending URLs in the order they were added, like `ArrayCrawlQueue` does. The [depth limit](/docs/crawler/v9/configuring-the-crawler/setting-crawl-limits) relies on this order to crawl a site one depth at a time.
 
+## Tracking execution time
+
+The `timeLimit()` method limits the execution time across all executions. To make that work when a crawl is [resumed with a new crawler instance](/docs/crawler/v9/advanced-usage/crawling-across-requests), the time that was already spent must be stored together with the queue. The built-in `ArrayCrawlQueue` does this. A custom queue can do the same by also implementing the `Spatie\Crawler\CrawlQueues\TracksExecutionTime` interface:
+
+```php
+interface TracksExecutionTime
+{
+    public function getExecutionTime(): int;              // seconds spent by all previous executions
+    public function addExecutionTime(int $seconds): void; // called at the end of each execution
+}
+```
+
+For a queue that does not implement this interface, the execution time is only remembered by the crawler instance. `timeLimit()` will then start from zero for every new `Crawler`.
+
 Here are some queue implementations:
 
 - [ArrayCrawlQueue](https://github.com/spatie/crawler/blob/main/src/CrawlQueues/ArrayCrawlQueue.php) (built in, in memory)

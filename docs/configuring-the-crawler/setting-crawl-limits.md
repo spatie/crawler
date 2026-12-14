@@ -106,6 +106,8 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
+Like the total crawl limit, the total time limit is based on the information in the queue. The built-in `ArrayCrawlQueue` keeps track of the time spent by every execution, so `timeLimit()` also applies when you resume a crawl with a new crawler instance. When using a [custom crawl queue](/docs/crawler/v9/advanced-usage/using-a-custom-crawl-queue), it must implement the `TracksExecutionTime` interface for this to work.
+
 ## Combining limits
 
 All limits can be combined to control the crawler:

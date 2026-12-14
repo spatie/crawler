@@ -22,6 +22,9 @@ use Spatie\Crawler\UrlParsers\UrlParser;
 use stdClass;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Handler\MockHandler;
+use RuntimeException;
+use Spatie\Crawler\CrawlQueues\ArrayCrawlQueue;
+use Spatie\Crawler\CrawlQueues\CrawlQueue;
 
 beforeEach(function () {
     Log::reset();
@@ -1046,4 +1049,74 @@ it('still calls a custom on_redirect callback when following a redirect', functi
 
     expect($redirectedTo)->toBe(['https://example.com/new-page']);
     expect($crawled)->toBe(['https://example.com/']);
+});
+
+it('respects the total execution time limit when a new crawler resumes a stored queue', function () {
+    $createCrawler = fn (CrawlQueue $queue) => createCrawler()
+        ->fake(fullSiteFakes())
+        ->depth(2)
+        ->delay(500) // 500ms
+        ->crawlQueue($queue)
+        ->timeLimit(1)
+        ->crawlProfile(new CrawlSubdomains('https://example.com'));
+
+    $queue = new ArrayCrawlQueue;
+
+    $reason = $createCrawler($queue)->start();
+
+    expect($reason)->toBe(FinishReason::TimeLimitReached);
+    expect($queue->getExecutionTime())->toBeGreaterThanOrEqual(1);
+    expect($queue->hasPendingUrls())->toBeTrue();
+
+    $crawledUrlCount = substr_count(Log::getContents(), 'hasBeenCrawled');
+
+    $queue = unserialize(serialize($queue));
+
+    $crawler = $createCrawler($queue);
+    $reason = $crawler->start();
+
+    expectCrawledUrlCount($crawledUrlCount);
+    expect($reason)->toBe(FinishReason::TimeLimitReached);
+    expect($crawler->getTotalExecutionTime())->toBe($queue->getExecutionTime());
+});
+
+it('does not apply the execution time of a previous crawl to a new queue', function () {
+    $queue = new ArrayCrawlQueue;
+    $queue->addExecutionTime(60);
+
+    $crawler = createCrawler()
+        ->fake(fullSiteFakes())
+        ->timeLimit(60);
+
+    $reason = $crawler->crawlQueue($queue)->start();
+
+    expectCrawledUrlCount(0);
+    expect($reason)->toBe(FinishReason::TimeLimitReached);
+
+    $reason = $crawler->crawlQueue(new ArrayCrawlQueue)->start();
+
+    expect($reason)->toBe(FinishReason::Completed);
+});
+
+it('counts the execution time of a crawl that ends with an exception', function () {
+    $queue = new ArrayCrawlQueue;
+
+    $crawler = Crawler::create('https://example.com')
+        ->fake(fullSiteFakes())
+        ->crawlQueue($queue)
+        ->timeLimit(5);
+
+    $crawler->onCrawled(function () use ($crawler) {
+        invade($crawler)->startedAt = time() - 5;
+
+        throw new RuntimeException('Something went wrong');
+    });
+
+    expect(fn () => $crawler->start())->toThrow(RuntimeException::class);
+
+    expect($crawler->getCurrentExecutionTime())->toBe(0);
+    expect($crawler->getTotalExecutionTime())->toBeGreaterThanOrEqual(5);
+    expect($queue->getExecutionTime())->toBeGreaterThanOrEqual(5);
+
+    expect($crawler->start())->toBe(FinishReason::TimeLimitReached);
 });

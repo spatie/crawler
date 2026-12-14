@@ -5,13 +5,15 @@ namespace Spatie\Crawler\CrawlQueues;
 use Spatie\Crawler\CrawlUrl;
 use Spatie\Crawler\Exceptions\UrlNotFoundByIndex;
 
-class ArrayCrawlQueue implements CrawlQueue
+class ArrayCrawlQueue implements CrawlQueue, TracksExecutionTime
 {
     /** @var CrawlUrl[] */
     protected array $urls = [];
 
     /** @var CrawlUrl[] */
     protected array $pendingUrls = [];
+
+    protected int $executionTime = 0;
 
     public function add(CrawlUrl $crawlUrl): CrawlQueue
     {
@@ -90,6 +92,16 @@ class ArrayCrawlQueue implements CrawlQueue
     public function getPendingUrlCount(): int
     {
         return count($this->pendingUrls);
+    }
+
+    public function getExecutionTime(): int
+    {
+        return $this->executionTime;
+    }
+
+    public function addExecutionTime(int $seconds): void
+    {
+        $this->executionTime += $seconds;
     }
 
     protected function normalizeUrl(string $url): string
