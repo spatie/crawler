@@ -334,6 +334,49 @@ it('exposes transfer stats on crawl response', function () {
     expect($stats->transferTimeInMs())->toBeGreaterThan(0);
 });
 
+it('releases the transfer stats once a request has been handled', function () {
+    $storedStats = [];
+
+    $crawler = Crawler::create(TestServer::baseUrl().'/link-to-404')
+        ->ignoreRobots()
+        ->concurrency(1);
+
+    $crawler
+        ->onCrawled(function (string $url) use ($crawler, &$storedStats) {
+            $storedStats[$url] = $crawler->getTransferStats($url);
+        })
+        ->onFailed(function (string $url) use ($crawler, &$storedStats) {
+            $storedStats[$url] = $crawler->getTransferStats($url);
+        })
+        ->start();
+
+    expect($storedStats)->toHaveCount(2);
+    expect($storedStats)->each->not->toBeNull();
+
+    expect(invade($crawler)->transferStats)->toBe([]);
+});
+
+it('does not keep the transfer stats of redirects', function () {
+    $stats = null;
+    $redirectStats = 'not_called';
+
+    $crawler = Crawler::create(TestServer::baseUrl().'/redirect-to-page1')
+        ->ignoreRobots()
+        ->depth(0)
+        ->concurrency(1);
+
+    $crawler
+        ->onCrawled(function (string $url, CrawlResponse $response) use ($crawler, &$stats, &$redirectStats) {
+            $stats = $response->transferStats();
+            $redirectStats = $crawler->getTransferStats(TestServer::baseUrl().'/page1');
+        })
+        ->start();
+
+    expect($stats)->toBeInstanceOf(TransferStatistics::class);
+    expect($redirectStats)->toBeNull();
+    expect(invade($crawler)->transferStats)->toBe([]);
+});
+
 it('applies custom guzzle middleware to requests', function () {
     $requestedUrls = [];
 

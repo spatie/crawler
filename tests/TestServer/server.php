@@ -35,6 +35,10 @@ switch ($uri) {
         echo '<html><body><h1>Slow page</h1></body></html>';
         break;
 
+    case '/redirect-to-page1':
+        header('Location: /page1', true, 302);
+        break;
+
     case '/link-to-404':
         header('Content-Type: text/html');
         echo '<html><body><a href="/not-found">Broken link</a></body></html>';

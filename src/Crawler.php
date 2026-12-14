@@ -89,7 +89,7 @@ class Crawler
 
     protected int $failedUrlCount = 0;
 
-    /** @var array<string, TransferStats> */
+    /** @var array<string, ?TransferStats> */
     protected array $transferStats = [];
 
     /** @var array<int, ResourceType> */
@@ -431,6 +431,13 @@ class Crawler
 
     public function setTransferStats(string $url, TransferStats $stats): void
     {
+        // Guzzle reports every request it makes, including each hop of a
+        // redirect. Only the stats of a crawl request that is in flight are
+        // ever looked up, so anything else would just pile up in memory.
+        if (! array_key_exists($url, $this->transferStats)) {
+            return;
+        }
+
         $this->transferStats[$url] = $stats;
     }
 
@@ -511,14 +518,29 @@ class Crawler
         ) {
             $pool = new Pool($client, $this->getCrawlRequests(), [
                 'concurrency' => $this->concurrency,
-                'fulfilled' => new $this->crawlRequestFulfilledClass($this),
-                'rejected' => new $this->crawlRequestFailedClass($this),
+                'fulfilled' => $this->forgetTransferStatsAfter(new $this->crawlRequestFulfilledClass($this)),
+                'rejected' => $this->forgetTransferStatsAfter(new $this->crawlRequestFailedClass($this)),
             ]);
 
             $promise = $pool->promise();
 
             $promise->wait();
         }
+    }
+
+    /**
+     * The transfer stats of a request are only needed by its handler. Keeping
+     * them any longer would make memory usage grow with every crawled URL.
+     */
+    protected function forgetTransferStatsAfter(callable $handler): \Closure
+    {
+        return function (mixed $result, mixed $index) use ($handler): void {
+            try {
+                $handler($result, $index);
+            } finally {
+                unset($this->transferStats[$this->crawlQueue->getUrlById($index)->url]);
+            }
+        };
     }
 
     protected function createRobotsTxt(Client $client): RobotsTxt
@@ -582,6 +604,9 @@ class Crawler
             $this->totalUrlCount++;
             $this->currentUrlCount++;
             $this->crawlQueue->markAsProcessed($crawlUrl);
+
+            // Expect the transfer stats of this request, see setTransferStats().
+            $this->transferStats[$crawlUrl->url] = null;
 
             yield $crawlUrl->id => new Request('GET', $crawlUrl->url);
         }
