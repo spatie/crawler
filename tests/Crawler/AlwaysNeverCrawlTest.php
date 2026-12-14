@@ -121,5 +121,34 @@ it('does not crash when matching neverCrawl against a url longer than fnmatch ca
     $crawler = Crawler::create('https://example.com')
         ->neverCrawl(['https://example.com/*']);
 
+    expect($crawler->matchesNeverCrawl($longUrl))->toBeTrue();
+});
+
+it('does not exclude a url longer than fnmatch can handle when there are no neverCrawl patterns', function () {
+    $longUrl = 'https://example.com/'.str_repeat('a', 4200);
+
+    $crawler = Crawler::create('https://example.com');
+
     expect($crawler->matchesNeverCrawl($longUrl))->toBeFalse();
+});
+
+it('never crawls a url matching a neverCrawl pattern when it is longer than fnmatch can handle', function () {
+    $longUrl = 'https://example.com/admin/settings?'.str_repeat('a', 1024);
+    $crawled = [];
+
+    Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com' => '<html><body><a href="/page">Page</a><a href="'.$longUrl.'">Admin</a></body></html>',
+            'https://example.com/page' => 'Page',
+            $longUrl => 'Admin',
+        ])
+        ->ignoreRobots()
+        ->neverCrawl(['*/admin/*'])
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->start();
+
+    expect($crawled)->toContain('https://example.com/page');
+    expect($crawled)->not->toContain($longUrl);
 });

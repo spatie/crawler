@@ -121,3 +121,5 @@ Crawler::create('https://example.com')
 `neverCrawl` patterns block matching URLs from being added to the crawl queue, regardless of what the crawl profile returns.
 
 When a URL matches both an `alwaysCrawl` and a `neverCrawl` pattern, `alwaysCrawl` wins.
+
+URLs longer than 1024 bytes cannot be matched against patterns. Such a URL never matches an `alwaysCrawl` pattern, and it is not crawled when any `neverCrawl` pattern is configured.

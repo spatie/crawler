@@ -104,8 +104,10 @@ trait HasCrawlScope
 
     public function matchesNeverCrawl(string $url): bool
     {
+        // A URL that is too long to be matched cannot be shown to fall outside
+        // the patterns, so it is excluded rather than let through unchecked.
         if (strlen($url) > $this->fnmatchMaxLength) {
-            return false;
+            return $this->neverCrawlPatterns !== [];
         }
 
         foreach ($this->neverCrawlPatterns as $pattern) {
