@@ -12,8 +12,6 @@ class BrowsershotRenderer implements JavaScriptRenderer
 
     public function getRenderedHtml(string $url): string
     {
-        $html = $this->browsershot->setUrl($url)->bodyHtml();
-
-        return html_entity_decode($html);
+        return $this->browsershot->setUrl($url)->bodyHtml();
     }
 }
