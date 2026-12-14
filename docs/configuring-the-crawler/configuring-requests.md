@@ -231,6 +231,8 @@ Crawler::create('https://example.com', [
 
 By default, the crawler follows redirects and tracks the redirect chain. This means that when a URL redirects to another location, the crawler will follow the redirect and use the final URL as the base for extracting links.
 
+A redirect is only followed when its target is within the crawl scope, just like a link to that URL would be: it must match an `alwaysCrawl()` pattern, or pass your crawl profile (for example `internalOnly()`) and not match a `neverCrawl()` pattern. A redirect that leaves the scope is not requested, so headers set with `headers()` are never sent to a host outside the scope. The redirecting URL is reported to `onFailed` / `crawlFailed` instead. If your site redirects between `example.com` and `www.example.com`, combine `internalOnly()` with `matchWww()`.
+
 If you need to disable redirect following, you can pass custom client options:
 
 ```php

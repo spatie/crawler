@@ -115,7 +115,7 @@ it('follows redirects and tracks them by default', function () {
 
     $config = getClientConfig($crawler);
 
-    expect($config[RequestOptions::ALLOW_REDIRECTS])->toBe(['track_redirects' => true]);
+    expect($config[RequestOptions::ALLOW_REDIRECTS])->toMatchArray(['track_redirects' => true]);
 });
 
 it('merges custom client options with defaults', function () {
@@ -131,7 +131,7 @@ it('merges custom client options with defaults', function () {
     // Defaults are preserved
     expect($config[RequestOptions::CONNECT_TIMEOUT])->toBe(10);
     expect($config[RequestOptions::TIMEOUT])->toBe(10);
-    expect($config[RequestOptions::ALLOW_REDIRECTS])->toBe(['track_redirects' => true]);
+    expect($config[RequestOptions::ALLOW_REDIRECTS])->toMatchArray(['track_redirects' => true]);
 });
 
 it('can override a default client option', function () {

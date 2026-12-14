@@ -117,6 +117,24 @@ trait HasCrawlScope
         return false;
     }
 
+    /**
+     * Whether the always/never crawl patterns and the crawl profile allow the URL.
+     * Checked before any request that does not go through the crawl queue, such as
+     * the robots.txt fetch and redirects, so credentials never leave the scope.
+     */
+    public function isInCrawlScope(string $url): bool
+    {
+        if ($this->matchesAlwaysCrawl($url)) {
+            return true;
+        }
+
+        if ($this->matchesNeverCrawl($url)) {
+            return false;
+        }
+
+        return $this->getCrawlProfile()->shouldCrawl($url);
+    }
+
     public function getCrawlProfile(): CrawlProfile
     {
         return $this->crawlProfile ?? new CrawlAllUrls;

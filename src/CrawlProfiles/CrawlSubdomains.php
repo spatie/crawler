@@ -8,7 +8,7 @@ class CrawlSubdomains implements CrawlProfile
 
     public function __construct(string $baseUrl)
     {
-        $this->baseHost = parse_url($baseUrl, PHP_URL_HOST) ?? $baseUrl;
+        $this->baseHost = strtolower(parse_url($baseUrl, PHP_URL_HOST) ?? $baseUrl);
     }
 
     public function shouldCrawl(string $url): bool
@@ -20,9 +20,11 @@ class CrawlSubdomains implements CrawlProfile
     {
         $host = parse_url($url, PHP_URL_HOST);
 
-        if ($host === null) {
+        if (! is_string($host)) {
             return false;
         }
+
+        $host = strtolower($host);
 
         return $host === $this->baseHost || str_ends_with($host, ".{$this->baseHost}");
     }

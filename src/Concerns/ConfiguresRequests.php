@@ -5,6 +5,7 @@ namespace Spatie\Crawler\Concerns;
 use Exception;
 use GuzzleHttp\Client;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
@@ -13,6 +14,7 @@ use GuzzleHttp\TransferStats;
 use Psr\Http\Client\NetworkExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\UriInterface;
 use Spatie\Crawler\Faking\FakeHandler;
 
 trait ConfiguresRequests
@@ -239,6 +241,25 @@ trait ConfiguresRequests
             }
         };
 
+        $allowRedirects = $options[RequestOptions::ALLOW_REDIRECTS] ?? true;
+
+        // Guzzle follows redirects on its own, so every redirect target is
+        // checked against the crawl scope before it is requested.
+        if ($allowRedirects === true || (is_array($allowRedirects) && $allowRedirects !== [])) {
+            $allowRedirects = is_array($allowRedirects) ? $allowRedirects : [];
+            $onRedirect = $allowRedirects['on_redirect'] ?? null;
+
+            $allowRedirects['on_redirect'] = function (RequestInterface $request, ResponseInterface $response, UriInterface $uri) use ($onRedirect): void {
+                $this->guardRedirect($request, $response, $uri);
+
+                if ($onRedirect !== null) {
+                    $onRedirect($request, $response, $uri);
+                }
+            };
+
+            $options[RequestOptions::ALLOW_REDIRECTS] = $allowRedirects;
+        }
+
         $existingHandler = $options['handler'] ?? null;
 
         $stack = $existingHandler instanceof HandlerStack
@@ -263,6 +284,15 @@ trait ConfiguresRequests
         $this->client = new Client($options);
 
         return $this->client;
+    }
+
+    protected function guardRedirect(RequestInterface $request, ResponseInterface $response, UriInterface $uri): void
+    {
+        $url = (string) $uri->withFragment('');
+
+        if (! $this->isInCrawlScope($url)) {
+            throw new BadResponseException("Redirect to `{$url}` is not allowed by the crawl scope", $request, $response);
+        }
     }
 
     protected function createRetryMiddleware(): callable

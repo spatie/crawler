@@ -52,6 +52,8 @@ Crawler::create('https://example.com')
     ->start();
 ```
 
+Faked redirects are followed under the same rule as real ones: a redirect to a URL outside the crawl scope is not followed, and the redirecting URL is reported as failed.
+
 ## Faking with foundUrls
 
 The `fake()` method works great with `foundUrls()`:
