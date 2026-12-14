@@ -143,3 +143,26 @@ it('should parse a sitemap with a doctype that has no internal subset', function
     expect($urls)->toHaveCount(1);
     expect($urls[0]->url)->toBe('https://example.com/link1');
 });
+
+
+it('should not extract a loc that contains other elements', function (string $sitemap) {
+    $urls = (new SitemapUrlParser)->extractUrls($sitemap, 'https://example.com/sitemap.xml');
+
+    expect(array_map(fn ($extractedUrl) => $extractedUrl->url, $urls))->toBe([
+        'https://example.com/link1',
+        'https://example.com/link4?text',
+    ]);
+})->with([
+    'unclosed loc elements' => [
+        '<urlset>'
+        .'<url><loc>https://example.com/link1</loc></url>'
+        .'<url><loc>https://example.com/link2?<url><loc>https://example.com/link3?<url><loc>https://example.com/link4?text',
+    ],
+    'nested loc elements in xml' => [
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        .'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        .'<url><loc>https://example.com/link1</loc></url>'
+        .'<url><loc>https://example.com/link2?<url><loc>https://example.com/link3?<url><loc>https://example.com/link4?text</loc></url></loc></url></loc></url>'
+        .'</urlset>',
+    ],
+]);
