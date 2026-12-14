@@ -822,6 +822,31 @@ it('respects the current execution time limit', function () {
     expectCrawledUrlCount(11);
 });
 
+it('leaves the robots txt check to the next execution once the time limit is reached', function () {
+    $crawler = createCrawler()
+        ->fake(fullSiteFakes())
+        ->timeLimitPerExecution(1)
+        ->onCrawled(function (string $url) {
+            if ($url === 'https://example.com/') {
+                sleep(1); // the time limit is reached before the links of the page are queued
+            }
+        });
+
+    $reason = $crawler->start();
+
+    expect($reason)->toBe(FinishReason::TimeLimitReached);
+    expectCrawledUrlCount(1);
+    expect($crawler->getCrawlQueue()->has('https://example.com/txt-disallow'))->toBeTrue();
+    expect($crawler->getCrawlQueue()->has('https://example.com/link1'))->toBeTrue();
+
+    $reason = $crawler->timeLimitPerExecution(60)->start();
+
+    expect($reason)->toBe(FinishReason::Completed);
+    expect(regularUrls())->each->toBeCrawledOnce();
+    expect(['url' => 'https://example.com/txt-disallow', 'foundOn' => 'https://example.com/'])
+        ->notToBeCrawled();
+});
+
 it('should return the user agent', function () {
     $crawler = Crawler::create('https://example.com')
         ->userAgent('test/1.2.3');

@@ -580,6 +580,15 @@ class Crawler
         return substr($content, 0, (int) strrpos($content, "\n"));
     }
 
+    protected function isAllowedByRobotsTxt(string $url): bool
+    {
+        if (! $this->respectRobots || $this->robotsTxt === null) {
+            return true;
+        }
+
+        return $this->robotsTxt->allows($url, $this->getUserAgent());
+    }
+
     protected function getCrawlRequests(): Generator
     {
         $depthOfThisPool = null;
@@ -614,7 +623,7 @@ class Crawler
             }
 
             $shouldCrawl = $this->matchesAlwaysCrawl($crawlUrl->url)
-                || $this->getCrawlProfile()->shouldCrawl($crawlUrl->url);
+                || ($this->isAllowedByRobotsTxt($crawlUrl->url) && $this->getCrawlProfile()->shouldCrawl($crawlUrl->url));
 
             if (! $shouldCrawl) {
                 $this->crawlQueue->markAsProcessed($crawlUrl);

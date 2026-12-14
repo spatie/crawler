@@ -47,10 +47,12 @@ trait HasCrawlQueue
             return $this;
         }
 
-        if ($this->respectRobots && $this->robotsTxt !== null) {
-            if (! $this->robotsTxt->allows($crawlUrl->url, $this->getUserAgent())) {
-                return $this;
-            }
+        // The crawled site decides how long this check takes, so once the crawl has to stop
+        // it is left to getCrawlRequests(), which checks the limits before every url.
+        $mustStop = $this->isInterrupted() || $this->reachedTimeLimits();
+
+        if (! $mustStop && ! $this->isAllowedByRobotsTxt($crawlUrl->url)) {
+            return $this;
         }
 
         if (! $this->getCrawlProfile()->shouldCrawl($crawlUrl->url)) {
