@@ -291,9 +291,9 @@ class Crawler
 
         $this->resolveScope();
 
-        if ($this->respectRobots) {
-            $this->robotsTxt = $this->createRobotsTxt($client);
-        }
+        $this->robotsTxt = $this->respectRobots && $this->isInCrawlScope($this->baseUrl)
+            ? $this->createRobotsTxt($client)
+            : null;
 
         $this->addToCrawlQueue(new CrawlUrl($this->baseUrl));
 

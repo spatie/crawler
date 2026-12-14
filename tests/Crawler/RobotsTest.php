@@ -1,6 +1,8 @@
 <?php
 
+use GuzzleHttp\Middleware;
 use Spatie\Crawler\Crawler;
+use Spatie\Crawler\CrawlProfiles\CrawlInternalUrls;
 use Spatie\Crawler\Test\TestClasses\Log;
 
 beforeEach(function () {
@@ -143,3 +145,60 @@ it('should respect custom user agent rules', function () {
     expect(['url' => 'https://example.com/link1', 'foundOn' => 'https://example.com/'])
         ->toBeCrawledOnce();
 });
+
+it('does not request robots txt when the start url is outside the crawl scope', function (Closure $restrictScope) {
+    $requested = [];
+
+    $trackRequests = Middleware::mapRequest(function ($request) use (&$requested) {
+        $requested[] = (string) $request->getUri();
+
+        return $request;
+    });
+
+    $crawler = Crawler::create('https://other.com')
+        ->fake([
+            'https://other.com/robots.txt' => "User-agent: *\nDisallow:",
+            'https://other.com' => '<html><body>Other</body></html>',
+        ])
+        ->respectRobots()
+        ->middleware($trackRequests, 'track-requests');
+
+    $restrictScope($crawler);
+
+    $crawler->start();
+
+    expect($requested)->toBe([]);
+    expect($crawler->getRobotsTxt())->toBe(null);
+})->with([
+    'shouldCrawl' => [fn (Crawler $crawler) => $crawler->shouldCrawl(fn (string $url) => parse_url($url, PHP_URL_HOST) === 'example.com')],
+    'crawlProfile' => [fn (Crawler $crawler) => $crawler->crawlProfile(new CrawlInternalUrls('https://example.com'))],
+    'neverCrawl' => [fn (Crawler $crawler) => $crawler->neverCrawl(['https://other.com/*'])],
+]);
+
+it('requests robots txt when the start url is inside the crawl scope', function (Closure $restrictScope) {
+    $requested = [];
+
+    $trackRequests = Middleware::mapRequest(function ($request) use (&$requested) {
+        $requested[] = (string) $request->getUri();
+
+        return $request;
+    });
+
+    $crawler = Crawler::create('https://example.com')
+        ->fake([
+            'https://example.com/robots.txt' => "User-agent: *\nDisallow: /blocked",
+            'https://example.com' => '<html><body>Home</body></html>',
+        ])
+        ->respectRobots()
+        ->middleware($trackRequests, 'track-requests');
+
+    $restrictScope($crawler);
+
+    $crawler->start();
+
+    expect($requested)->toBe(['https://example.com/robots.txt', 'https://example.com/']);
+    expect($crawler->getRobotsTxt())->not->toBe(null);
+})->with([
+    'shouldCrawl' => [fn (Crawler $crawler) => $crawler->shouldCrawl(fn (string $url) => parse_url($url, PHP_URL_HOST) === 'example.com')],
+    'alwaysCrawl' => [fn (Crawler $crawler) => $crawler->shouldCrawl(fn (string $url) => false)->alwaysCrawl(['https://example.com/*'])],
+]);

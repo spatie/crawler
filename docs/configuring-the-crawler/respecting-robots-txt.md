@@ -7,6 +7,8 @@ By default, the crawler will respect robots data from `robots.txt` files, meta t
 
 Parsing robots data is done by the [spatie/robots-txt](https://github.com/spatie/robots-txt) package.
 
+The `robots.txt` file is requested from the host of the start URL. It is only requested when the start URL itself is allowed by your [crawl scope](/docs/crawler/v9/basic-usage/filtering-urls), so no request is sent to a start URL that your crawl profile or `neverCrawl` patterns refuse.
+
 ## Ignoring robots rules
 
 You can disable all robots checks using the `ignoreRobots` method.
