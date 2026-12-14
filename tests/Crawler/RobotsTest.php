@@ -202,3 +202,45 @@ it('requests robots txt when the start url is inside the crawl scope', function 
     'shouldCrawl' => [fn (Crawler $crawler) => $crawler->shouldCrawl(fn (string $url) => parse_url($url, PHP_URL_HOST) === 'example.com')],
     'alwaysCrawl' => [fn (Crawler $crawler) => $crawler->shouldCrawl(fn (string $url) => false)->alwaysCrawl(['https://example.com/*'])],
 ]);
+
+it('ignores robots txt rules beyond the first 500 KiB', function () {
+    $robotsTxt = "User-agent: *\nDisallow: /early\n";
+    $robotsTxt .= str_repeat("# padding\n", 1024 * 50);
+    $robotsTxt .= "Disallow: /late\n";
+
+    createCrawler()
+        ->fake([
+            'https://example.com/robots.txt' => $robotsTxt,
+            'https://example.com' => '<a href="/early">Early</a><a href="/late">Late</a>',
+            'https://example.com/early' => 'Early',
+            'https://example.com/late' => 'Late',
+        ])
+        ->start();
+
+    expect(['url' => 'https://example.com/early', 'foundOn' => 'https://example.com/'])
+        ->notToBeCrawled();
+
+    expect(['url' => 'https://example.com/late', 'foundOn' => 'https://example.com/'])
+        ->toBeCrawledOnce();
+});
+
+it('ignores a robots txt rule that is cut off at 500 KiB', function () {
+    $robotsTxt = "User-agent: *\nDisallow: /early\n";
+    $robotsTxt .= str_repeat('#', 1024 * 500 - strlen($robotsTxt) - strlen("\nDisallow: /"));
+    $robotsTxt .= "\nDisallow: /late\n";
+
+    createCrawler()
+        ->fake([
+            'https://example.com/robots.txt' => $robotsTxt,
+            'https://example.com' => '<a href="/early">Early</a><a href="/link">Link</a>',
+            'https://example.com/early' => 'Early',
+            'https://example.com/link' => 'Link',
+        ])
+        ->start();
+
+    expect(['url' => 'https://example.com/early', 'foundOn' => 'https://example.com/'])
+        ->notToBeCrawled();
+
+    expect(['url' => 'https://example.com/link', 'foundOn' => 'https://example.com/'])
+        ->toBeCrawledOnce();
+});

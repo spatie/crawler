@@ -7,8 +7,10 @@ use Generator;
 use GuzzleHttp\Client;
 use GuzzleHttp\Pool;
 use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
+use Psr\Http\Message\StreamInterface;
 use Spatie\Browsershot\Browsershot;
 use Spatie\Crawler\Concerns\ConfiguresRequests;
 use Spatie\Crawler\Concerns\HasCrawlLimits;
@@ -41,6 +43,9 @@ class Crawler
     use HasCrawlScope;
 
     public const DEFAULT_USER_AGENT = '*';
+
+    // RFC 9309 requires crawlers to parse at least the first 500 KiB of a robots.txt
+    protected const MAXIMUM_ROBOTS_TXT_SIZE = 1024 * 500;
 
     protected string $baseUrl;
 
@@ -543,12 +548,28 @@ class Crawler
             $parsed = parse_url($this->baseUrl);
             $robotsUrl = ($parsed['scheme'] ?? 'https').'://'.($parsed['host'] ?? '').(isset($parsed['port']) ? ':'.$parsed['port'] : '').'/robots.txt';
             $response = $client->get($robotsUrl);
-            $content = (string) $response->getBody();
 
-            return new RobotsTxt($content);
+            return new RobotsTxt($this->readRobotsTxt($response->getBody()));
         } catch (Exception $exception) {
             return new RobotsTxt('');
         }
+    }
+
+    protected function readRobotsTxt(StreamInterface $bodyStream): string
+    {
+        if ($bodyStream->isSeekable()) {
+            $bodyStream->rewind();
+        }
+
+        $content = Utils::copyToString($bodyStream, self::MAXIMUM_ROBOTS_TXT_SIZE + 1);
+
+        if (strlen($content) <= self::MAXIMUM_ROBOTS_TXT_SIZE) {
+            return $content;
+        }
+
+        // Ignore everything from the line that crosses the limit: a rule
+        // that is cut short would match more URLs than the site intended.
+        return substr($content, 0, (int) strrpos($content, "\n"));
     }
 
     protected function getCrawlRequests(): Generator
