@@ -7,6 +7,7 @@ use Generator;
 use GuzzleHttp\Client;
 use GuzzleHttp\Pool;
 use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\RequestOptions;
 use GuzzleHttp\TransferStats;
 use Spatie\Browsershot\Browsershot;
 use Spatie\Crawler\Concerns\ConfiguresRequests;
@@ -89,7 +90,7 @@ class Crawler
 
     protected int $failedUrlCount = 0;
 
-    /** @var array<string, ?TransferStats> */
+    /** @var array<string, TransferStats> */
     protected array $transferStats = [];
 
     /** @var array<int, ResourceType> */
@@ -431,13 +432,6 @@ class Crawler
 
     public function setTransferStats(string $url, TransferStats $stats): void
     {
-        // Guzzle reports every request it makes, including each hop of a
-        // redirect. Only the stats of a crawl request that is in flight are
-        // ever looked up, so anything else would just pile up in memory.
-        if (! array_key_exists($url, $this->transferStats)) {
-            return;
-        }
-
         $this->transferStats[$url] = $stats;
     }
 
@@ -605,10 +599,22 @@ class Crawler
             $this->currentUrlCount++;
             $this->crawlQueue->markAsProcessed($crawlUrl);
 
-            // Expect the transfer stats of this request, see setTransferStats().
-            $this->transferStats[$crawlUrl->url] = null;
+            $request = new Request('GET', $crawlUrl->url);
 
-            yield $crawlUrl->id => new Request('GET', $crawlUrl->url);
+            yield $crawlUrl->id => function (array $options) use ($crawlUrl, $request) {
+                // Guzzle reports stats per hop, under a URI that can be spelled
+                // differently than the crawl URL (encoding, redirects). Storing
+                // them under the crawl URL lets the handlers find the last hop.
+                $options[RequestOptions::ON_STATS] = function (TransferStats $stats) use ($crawlUrl) {
+                    $this->setTransferStats($crawlUrl->url, $stats);
+
+                    if ($this->throttle !== null) {
+                        $this->throttle->recordResponseTime($stats->getTransferTime());
+                    }
+                };
+
+                return $this->client->sendAsync($request, $options);
+            };
         }
     }
 

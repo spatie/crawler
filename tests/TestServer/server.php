@@ -53,6 +53,23 @@ switch ($uri) {
         echo '</body></html>';
         break;
 
+    case '/link-to-unencoded-urls':
+        header('Content-Type: text/html');
+        echo '<html><body>';
+        echo '<a href="/page with space">Page with space</a>';
+        echo '<a href="/not found with space">Broken link with space</a>';
+        echo '</body></html>';
+        break;
+
+    case '/page%20with%20space':
+        header('Content-Type: text/html');
+        echo '<html><body><h1>Page with space</h1></body></html>';
+        break;
+
+    case '/redirect-to-page1':
+        header('Location: /page1', true, 302);
+        break;
+
     case '/link-to-secret':
         header('Content-Type: text/html');
         echo '<html><body><a href="/secret">Secret link</a></body></html>';

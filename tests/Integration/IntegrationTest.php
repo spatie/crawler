@@ -397,3 +397,54 @@ it('applies custom guzzle middleware to requests', function () {
     expect($requestedUrls)->toHaveCount(1);
     expect($requestedUrls[0])->toContain(TestServer::baseUrl());
 });
+
+it('exposes transfer stats for urls that are encoded differently by guzzle', function () {
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create(TestServer::baseUrl().'/link-to-unencoded-urls')
+        ->ignoreRobots()
+        ->concurrency(1)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$crawled) {
+            $crawled[$url] = $response->transferStats();
+        })
+        ->onFailed(function (
+            string $url,
+            RequestException $exception,
+            CrawlProgress $progress,
+            ?string $foundOnUrl,
+            ?string $linkText,
+            ?ResourceType $resourceType,
+            ?TransferStatistics $transferStats,
+        ) use (&$failed) {
+            $failed[$url] = $transferStats;
+        })
+        ->start();
+
+    $crawledUrl = TestServer::baseUrl().'/page with space';
+    $failedUrl = TestServer::baseUrl().'/not found with space';
+
+    expect($crawled)->toHaveKey($crawledUrl);
+    expect($crawled[$crawledUrl])->toBeInstanceOf(TransferStatistics::class);
+    expect($crawled[$crawledUrl]->effectiveUri())->toBe(TestServer::baseUrl().'/page%20with%20space');
+
+    expect($failed)->toHaveKey($failedUrl);
+    expect($failed[$failedUrl])->toBeInstanceOf(TransferStatistics::class);
+    expect($failed[$failedUrl]->effectiveUri())->toBe(TestServer::baseUrl().'/not%20found%20with%20space');
+});
+
+it('exposes the transfer stats of the final request after a redirect', function () {
+    $stats = null;
+
+    Crawler::create(TestServer::baseUrl().'/redirect-to-page1')
+        ->ignoreRobots()
+        ->depth(0)
+        ->concurrency(1)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$stats) {
+            $stats = $response->transferStats();
+        })
+        ->start();
+
+    expect($stats)->toBeInstanceOf(TransferStatistics::class);
+    expect($stats->effectiveUri())->toBe(TestServer::baseUrl().'/page1');
+});

@@ -234,8 +234,6 @@ trait ConfiguresRequests
 
         $throttle = $this->throttle;
         $options[RequestOptions::ON_STATS] = function (TransferStats $stats) use ($throttle) {
-            $this->setTransferStats((string) $stats->getEffectiveUri(), $stats);
-
             if ($throttle !== null) {
                 $throttle->recordResponseTime($stats->getTransferTime());
             }
