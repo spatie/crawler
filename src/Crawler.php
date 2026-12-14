@@ -410,6 +410,21 @@ class Crawler
         return $this->allowedMimeTypes;
     }
 
+    public function isMimeTypeAllowedToParse(string $contentType): bool
+    {
+        if ($contentType === '' || $this->allowedMimeTypes === []) {
+            return true;
+        }
+
+        foreach ($this->allowedMimeTypes as $allowedType) {
+            if (stristr($contentType, $allowedType) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function getDefaultScheme(): string
     {
         return $this->defaultScheme;

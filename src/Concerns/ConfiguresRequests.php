@@ -11,7 +11,7 @@ use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Promise\Create;
-use GuzzleHttp\Psr7\DroppingStream;
+use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RedirectMiddleware;
@@ -401,34 +401,60 @@ trait ConfiguresRequests
     protected function createResponseSizeLimitMiddleware(): callable
     {
         return fn (callable $handler) => function (RequestInterface $request, array $options) use ($handler) {
-            if (! empty($options[RequestOptions::STREAM]) || isset($options[RequestOptions::SINK])) {
+            if (isset($options[RequestOptions::SINK])) {
                 return $handler($request, $options);
             }
 
-            // A response that is not streamed is buffered in full, decoded, before
-            // the crawler reads its first byte. This sink refuses data beyond the
-            // maximum response size, which makes the handler end the transfer.
-            // A request can bring its own limit, like the one of robots.txt
-            $maximumResponseSize = max(0, $options['crawler_maximum_response_size'] ?? $this->getMaximumResponseSize());
-            $sink = new DroppingStream(Utils::streamFor(), $maximumResponseSize);
+            // A streamed response would go to Guzzle's stream handler, where the
+            // request timeout stops at the headers and a slow server can hold the
+            // body for as long as it likes. Downloading into the sink below keeps
+            // the timeout on the whole response, and memory at most the limit.
+            $options[RequestOptions::STREAM] = false;
+
+            // A buffered response is stored in full, decoded, before the crawler
+            // reads its first byte. This sink refuses data beyond the maximum
+            // response size, which makes the handler end the transfer. A request
+            // can bring its own limit, like the one of robots.txt.
+            $ownLimit = $options['crawler_maximum_response_size'] ?? null;
+            $limit = max(0, $ownLimit ?? $this->getMaximumResponseSize());
+
+            $buffer = Utils::streamFor(fopen('php://temp', 'r+'));
+            $sink = FnStream::decorate($buffer, [
+                'write' => function (string $data) use ($buffer, &$limit): int {
+                    return $buffer->write(substr($data, 0, max(0, $limit - (int) $buffer->getSize())));
+                },
+            ]);
             $options[RequestOptions::SINK] = $sink;
 
-            return $handler($request, $options)->then(null, function (mixed $reason) use ($sink, $maximumResponseSize) {
+            // The body of a page that allowedMimeTypes() excludes is never read,
+            // so it is not downloaded either.
+            $onHeaders = $options[RequestOptions::ON_HEADERS] ?? null;
+            $options[RequestOptions::ON_HEADERS] = function (ResponseInterface $response) use ($onHeaders, $ownLimit, &$limit): void {
+                if ($ownLimit === null && ! $this->isMimeTypeAllowedToParse($response->getHeaderLine('Content-Type'))) {
+                    $limit = 0;
+                }
+
+                if ($onHeaders !== null) {
+                    $onHeaders($response);
+                }
+            };
+
+            return $handler($request, $options)->then(null, function (mixed $reason) use ($buffer, &$limit) {
                 // Guzzle 8 removed getResponse() from the base RequestException.
                 $response = $reason instanceof RequestException && method_exists($reason, 'getResponse')
                     ? $reason->getResponse()
                     : null;
 
-                if ($response === null || $sink->getSize() < $maximumResponseSize) {
+                if ($response === null || $buffer->getSize() < $limit) {
                     return Create::rejectionFor($reason);
                 }
 
                 // The handler reports the full sink as a failed write. The crawler
-                // never reads past the maximum response size, so what was buffered
-                // is the response it would have seen anyway.
-                $sink->rewind();
+                // never reads past the limit, so what was buffered is the
+                // response it would have seen anyway.
+                $buffer->rewind();
 
-                return $response->withBody($sink);
+                return $response->withBody($buffer);
             });
         };
     }

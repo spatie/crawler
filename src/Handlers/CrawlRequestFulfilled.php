@@ -251,22 +251,6 @@ class CrawlRequestFulfilled
 
     protected function isMimetypeAllowedToParse(string $contentType): bool
     {
-        if (empty($contentType)) {
-            return true;
-        }
-
-        $allowedTypes = $this->crawler->getAllowedMimeTypes();
-
-        if (! count($allowedTypes)) {
-            return true;
-        }
-
-        foreach ($allowedTypes as $allowedType) {
-            if (stristr($contentType, $allowedType) !== false) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->crawler->isMimeTypeAllowedToParse($contentType);
     }
 }

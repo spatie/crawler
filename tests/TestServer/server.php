@@ -113,6 +113,30 @@ switch ($uri) {
         echo "User-agent: *\n".str_repeat("# This line only makes the file longer.\n", 40)."Disallow: /secret\n";
         break;
 
+    case '/slow-body':
+        header('Content-Type: text/html');
+
+        while (ob_get_level() > 0) {
+            ob_end_flush();
+        }
+
+        for ($i = 0; $i < 6; $i++) {
+            echo ' ';
+            flush();
+            usleep(500_000);
+        }
+        break;
+
+    case '/large-body':
+        header('Content-Type: text/html');
+        echo '<html><body><a href="/page1">Page 1</a>'.str_repeat(' ', 1024 * 1024).'</body></html>';
+        break;
+
+    case '/large-download':
+        header('Content-Type: application/octet-stream');
+        echo str_repeat('x', 1024 * 1024);
+        break;
+
     default:
         http_response_code(404);
         header('Content-Type: text/html');

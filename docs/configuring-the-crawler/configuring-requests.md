@@ -265,7 +265,7 @@ Crawler::create('https://example.com', [
 
 ## Streaming responses
 
-For sites with large responses, you can enable streaming to reduce memory usage. When streaming is enabled, response bodies are read in chunks rather than loaded entirely into memory.
+For sites with large responses, you can enable streaming to reduce memory usage. Every response body, streamed or not, is downloaded into a temporary stream that stops at the [maximum response size](/docs/crawler/v9/configuring-the-crawler/handling-responses), and the `requestTimeout` covers the whole response, so a slow server cannot hold a streamed response open. Bodies of responses that `allowedMimeTypes` excludes are not downloaded.
 
 ```php
 use Spatie\Crawler\Crawler;

@@ -502,3 +502,56 @@ it('applies its own maximum response size on a shared handler stack', function (
 
     expect($bodySizes)->toBe([1024, 2048]);
 });
+
+it('applies the request timeout to the entire response when streaming', function () {
+    $crawled = [];
+    $failed = [];
+
+    Crawler::create(TestServer::baseUrl().'/slow-body')
+        ->ignoreRobots()
+        ->depth(0)
+        ->stream()
+        ->requestTimeout(1)
+        ->onCrawled(function (string $url) use (&$crawled) {
+            $crawled[] = $url;
+        })
+        ->onFailed(function (string $url) use (&$failed) {
+            $failed[] = $url;
+        })
+        ->start();
+
+    // The /slow-body endpoint needs 3 seconds to send its body.
+    expect($crawled)->toBeEmpty();
+    expect($failed)->toBe([TestServer::baseUrl().'/slow-body']);
+});
+
+it('stops a streamed response at the maximum response size', function () {
+    $bodies = [];
+
+    Crawler::create(TestServer::baseUrl().'/large-body')
+        ->ignoreRobots()
+        ->depth(1)
+        ->stream()
+        ->maxResponseSizeInBytes(1024)
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$bodies) {
+            $bodies[parse_url($url, PHP_URL_PATH)] = $response->body();
+        })
+        ->start();
+
+    expect(strlen($bodies['/large-body']))->toBe(1024);
+    expect($bodies)->toHaveKey('/page1');
+});
+
+it('does not download the body of a response that allowedMimeTypes excludes', function () {
+    $bodySizes = [];
+
+    Crawler::create(TestServer::baseUrl().'/large-download')
+        ->ignoreRobots()
+        ->allowedMimeTypes(['text/html'])
+        ->onCrawled(function (string $url, CrawlResponse $response) use (&$bodySizes) {
+            $bodySizes[$url] = $response->toPsrResponse()->getBody()->getSize();
+        })
+        ->start();
+
+    expect($bodySizes)->toBe([TestServer::baseUrl().'/large-download' => 0]);
+});
