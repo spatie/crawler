@@ -2,6 +2,16 @@
 
 All notable changes to `spatie/crawler` will be documented in this file.
 
+## 9.5.1 - 2026-12-15
+
+### What changed
+
+* Fix a regression introduced in 9.5.0 where transfer stats cleanup looked up the same queue entry twice. Custom crawl queues that release a URL after the first lookup could abort with `UrlNotFoundByIndex`. Thanks @kissifrot! ([#520](https://github.com/spatie/crawler/pull/520))
+* Carry the crawl URL through the request pool for cleanup while passing the original queue ID to response handlers. Transfer stats remain available during success and failure callbacks and are released afterward, including when an observer throws.
+* Add regression coverage for string and integer queue IDs, separately deserialized URLs, observer arguments, and failures at the crawl limit.
+
+**Full changelog**: https://github.com/spatie/crawler/compare/9.5.0...9.5.1
+
 ## 9.5.0 - 2026-12-14
 
 ### What changed
