@@ -5,9 +5,13 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlProgress;
+use Spatie\Crawler\CrawlQueues\ArrayCrawlQueue;
+use Spatie\Crawler\CrawlQueues\CrawlQueue;
 use Spatie\Crawler\CrawlResponse;
+use Spatie\Crawler\CrawlUrl;
 use Spatie\Crawler\Enums\FinishReason;
 use Spatie\Crawler\Enums\ResourceType;
+use Spatie\Crawler\Exceptions\UrlNotFoundByIndex;
 use Spatie\Crawler\Test\TestServer\TestServer;
 use Spatie\Crawler\Throttlers\AdaptiveThrottle;
 use Spatie\Crawler\Throttlers\FixedDelayThrottle;
@@ -349,27 +353,108 @@ it('exposes transfer stats on crawl response', function () {
     expect($stats->transferTimeInMs())->toBeGreaterThan(0);
 });
 
-it('releases the transfer stats once a request has been handled', function () {
+it('releases the transfer stats once a request has been handled', function (int $concurrency, bool $numericIds) {
     $storedStats = [];
+    $crawled = [];
+    $failed = [];
 
     $crawler = Crawler::create(TestServer::baseUrl().'/link-to-404')
         ->ignoreRobots()
-        ->concurrency(1);
+        ->concurrency($concurrency)
+        ->limit(2)
+        ->crawlQueue(new class($numericIds) extends ArrayCrawlQueue
+        {
+            public function __construct(protected bool $numericIds) {}
+
+            public function add(CrawlUrl $crawlUrl): CrawlQueue
+            {
+                parent::add($crawlUrl);
+
+                if ($this->numericIds) {
+                    $crawlUrl->id = $this->getUrlCount();
+                }
+
+                return $this;
+            }
+
+            public function getPendingUrl(): ?CrawlUrl
+            {
+                $crawlUrl = parent::getPendingUrl();
+
+                return $crawlUrl === null ? null : unserialize(serialize($crawlUrl));
+            }
+
+            public function getUrlById(mixed $id): CrawlUrl
+            {
+                foreach ($this->urls as $key => $crawlUrl) {
+                    if ($crawlUrl->id !== $id) {
+                        continue;
+                    }
+
+                    unset($this->urls[$key]);
+
+                    return unserialize(serialize($crawlUrl));
+                }
+
+                throw new UrlNotFoundByIndex;
+            }
+        });
 
     $crawler
-        ->onCrawled(function (string $url) use ($crawler, &$storedStats) {
+        ->onCrawled(function (string $url, CrawlResponse $response, CrawlProgress $progress) use ($crawler, &$storedStats, &$crawled) {
             $storedStats[$url] = $crawler->getTransferStats($url);
+            $crawled[] = [$url, $response->foundOnUrl(), $response->depth(), $progress->urlsCrawled];
         })
-        ->onFailed(function (string $url) use ($crawler, &$storedStats) {
+        ->onFailed(function (
+            string $url,
+            RequestException $exception,
+            CrawlProgress $progress,
+            ?string $foundOnUrl,
+            ?string $linkText,
+            ?ResourceType $resourceType,
+            ?TransferStatistics $transferStats,
+        ) use ($crawler, &$storedStats, &$failed) {
             $storedStats[$url] = $crawler->getTransferStats($url);
+            expect((string) $exception->getRequest()->getUri())->toBe($url);
+            expect($transferStats)->toBeInstanceOf(TransferStatistics::class);
+
+            $failed[] = [$url, $foundOnUrl, $linkText, $resourceType, $progress->urlsFailed];
         })
         ->start();
 
+    expect($crawled)->toBe([[TestServer::baseUrl().'/link-to-404', null, 0, 1]]);
+    expect($failed)->toBe([[
+        TestServer::baseUrl().'/not-found',
+        TestServer::baseUrl().'/link-to-404',
+        'Broken link',
+        ResourceType::Link,
+        1,
+    ]]);
     expect($storedStats)->toHaveCount(2);
     expect($storedStats)->each->not->toBeNull();
 
     expect(invade($crawler)->transferStats)->toBe([]);
-});
+})->with([1, 5])->with([false, true]);
+
+it('releases transfer stats when an observer throws', function (string $path, string $callback) {
+    $exception = new RuntimeException('Observer failed');
+    $calls = 0;
+    $crawler = Crawler::create(TestServer::baseUrl().$path)
+        ->ignoreRobots()
+        ->depth(0)
+        ->{$callback}(function () use ($exception, &$calls) {
+            $calls++;
+
+            throw $exception;
+        });
+
+    expect(fn () => $crawler->start())->toThrow($exception);
+    expect($calls)->toBe(1);
+    expect(invade($crawler)->transferStats)->toBe([]);
+})->with([
+    ['/', 'onCrawled'],
+    ['/not-found', 'onFailed'],
+]);
 
 it('does not keep the transfer stats of redirects', function () {
     $stats = null;
