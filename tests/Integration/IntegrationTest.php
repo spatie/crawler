@@ -5,7 +5,9 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlProgress;
+use Spatie\Crawler\CrawlQueues\ArrayCrawlQueue;
 use Spatie\Crawler\CrawlResponse;
+use Spatie\Crawler\CrawlUrl;
 use Spatie\Crawler\Enums\FinishReason;
 use Spatie\Crawler\Enums\ResourceType;
 use Spatie\Crawler\Test\TestServer\TestServer;
@@ -354,7 +356,19 @@ it('releases the transfer stats once a request has been handled', function () {
 
     $crawler = Crawler::create(TestServer::baseUrl().'/link-to-404')
         ->ignoreRobots()
-        ->concurrency(1);
+        ->concurrency(1)
+        ->crawlQueue(new class extends ArrayCrawlQueue
+        {
+            public function getUrlById(mixed $id): CrawlUrl
+            {
+                $crawlUrl = parent::getUrlById($id);
+
+                // A custom queue can release the object once the handler has retrieved it.
+                unset($this->urls[$this->getKey((string) $id)]);
+
+                return $crawlUrl;
+            }
+        });
 
     $crawler
         ->onCrawled(function (string $url) use ($crawler, &$storedStats) {

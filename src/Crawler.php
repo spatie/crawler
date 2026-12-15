@@ -563,10 +563,13 @@ class Crawler
     protected function forgetTransferStatsAfter(callable $handler): \Closure
     {
         return function (mixed $result, mixed $index) use ($handler): void {
+            $id = $index instanceof CrawlUrl ? $index->id : $index;
+            $url = $index instanceof CrawlUrl ? $index->url : null;
+
             try {
-                $handler($result, $index);
+                $handler($result, $id);
             } finally {
-                unset($this->transferStats[$this->crawlQueue->getUrlById($index)->url]);
+                unset($this->transferStats[$url ?? $this->crawlQueue->getUrlById($id)->url]);
             }
         };
     }
@@ -695,7 +698,8 @@ class Crawler
             $this->currentUrlCount++;
             $this->crawlQueue->markAsProcessed($crawlUrl);
 
-            yield $crawlUrl->id => function (array $options) use ($crawlUrl, $request) {
+            // Carry the crawl URL through the pool so cleanup does not need to look it up again.
+            yield $crawlUrl => function (array $options) use ($crawlUrl, $request) {
                 // Guzzle reports stats per hop, under a URI that can be spelled
                 // differently than the crawl URL (encoding, redirects). Storing
                 // them under the crawl URL lets the handlers find the last hop.
