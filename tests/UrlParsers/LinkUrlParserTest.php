@@ -96,6 +96,21 @@ it('normalizes multiple parent dot segments', function () {
     expect($urls[0]->url)->toBe('https://example.com/a/d');
 });
 
+it('keeps the trailing slash when a dot segment ends the path', function (string $href, string $expected) {
+    $parser = new LinkUrlParser;
+
+    $html = '<html><body><a href="'.$href.'">link</a></body></html>';
+    $urls = $parser->extractUrls($html, 'https://example.com');
+
+    expect($urls)->not->toBeEmpty();
+    expect($urls[0]->url)->toBe($expected);
+})->with([
+    ['https://example.com/a/b/..', 'https://example.com/a/'],
+    ['https://example.com/a/b/.', 'https://example.com/a/b/'],
+    ['https://example.com/a/..', 'https://example.com/'],
+    ['https://example.com/a/b/../?page=2', 'https://example.com/a/?page=2'],
+]);
+
 it('preserves userinfo when normalizing dot segments', function () {
     $parser = new LinkUrlParser;
 

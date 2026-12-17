@@ -374,28 +374,7 @@ class LinkUrlParser implements UrlParser
             return $uri;
         }
 
-        $path = $parsed['path'];
-        $output = [];
-
-        foreach (explode('/', $path) as $segment) {
-            if ($segment === '.') {
-                continue;
-            }
-
-            if ($segment === '..') {
-                array_pop($output);
-
-                continue;
-            }
-
-            $output[] = $segment;
-        }
-
-        $normalizedPath = implode('/', $output);
-
-        if ($normalizedPath !== '' && $normalizedPath[0] !== '/' && ($path[0] ?? '') === '/') {
-            $normalizedPath = '/'.$normalizedPath;
-        }
+        $normalizedPath = UriResolver::removeDotSegments($parsed['path']);
 
         $result = ($parsed['scheme'] ?? '').'://';
 
