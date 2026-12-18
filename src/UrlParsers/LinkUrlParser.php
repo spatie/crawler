@@ -374,7 +374,14 @@ class LinkUrlParser implements UrlParser
             return $uri;
         }
 
-        $normalizedPath = UriResolver::removeDotSegments($parsed['path']);
+        $path = $parsed['path'];
+
+        // Older psr7 versions can lose this slash after traversal above the root.
+        if (str_ends_with($path, '/.') || str_ends_with($path, '/..')) {
+            $path .= '/';
+        }
+
+        $normalizedPath = UriResolver::removeDotSegments($path);
 
         $result = ($parsed['scheme'] ?? '').'://';
 

@@ -111,6 +111,7 @@ it('keeps the trailing slash when a dot segment ends the path', function (string
     ['https://example.com/a/b/../?page=2', 'https://example.com/a/?page=2'],
     ['//example.com/a/b/..', 'https://example.com/a/'],
     ['https://example.com/..', 'https://example.com/'],
+    ['https://example.com/a//.', 'https://example.com/a//'],
     ['https://example.com/a/../../b/.?next=/../#section', 'https://example.com/b/?next=/../'],
     ['https://user:pass@example.com:8443/a/b/..?page=2#section', 'https://user:pass@example.com:8443/a/?page=2'],
 ]);
