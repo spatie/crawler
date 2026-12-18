@@ -2,6 +2,15 @@
 
 All notable changes to `spatie/crawler` will be documented in this file.
 
+## 9.5.2 - 2026-12-18
+
+### What changed
+
+* Preserve trailing slashes when link paths end in `.` or `..`, including protocol-relative links and traversal above the root with older psr7 versions. Thanks @codemaster844! ([#521](https://github.com/spatie/crawler/pull/521))
+* Keep links without dot segments unchanged and retain crawl queue deduplication for trailing-slash variants.
+
+**Full changelog**: https://github.com/spatie/crawler/compare/9.5.1...9.5.2
+
 ## 9.5.1 - 2026-12-15
 
 ### What changed
