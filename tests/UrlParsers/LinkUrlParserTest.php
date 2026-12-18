@@ -109,6 +109,10 @@ it('keeps the trailing slash when a dot segment ends the path', function (string
     ['https://example.com/a/b/.', 'https://example.com/a/b/'],
     ['https://example.com/a/..', 'https://example.com/'],
     ['https://example.com/a/b/../?page=2', 'https://example.com/a/?page=2'],
+    ['//example.com/a/b/..', 'https://example.com/a/'],
+    ['https://example.com/..', 'https://example.com/'],
+    ['https://example.com/a/../../b/.?next=/../#section', 'https://example.com/b/?next=/../'],
+    ['https://user:pass@example.com:8443/a/b/..?page=2#section', 'https://user:pass@example.com:8443/a/?page=2'],
 ]);
 
 it('preserves userinfo when normalizing dot segments', function () {
@@ -121,15 +125,24 @@ it('preserves userinfo when normalizing dot segments', function () {
     expect($urls[0]->url)->toBe('https://user:pass@example.com/a/c');
 });
 
-it('leaves urls without dot segments unchanged', function () {
+it('leaves urls without dot segments unchanged', function (string $href) {
     $parser = new LinkUrlParser;
 
-    $html = '<html><body><a href="https://example.com/a/b/c">link</a></body></html>';
+    $html = '<html><body><a href="'.$href.'">link</a></body></html>';
     $urls = $parser->extractUrls($html, 'https://example.com');
 
-    expect($urls)->not->toBeEmpty();
-    expect($urls[0]->url)->toBe('https://example.com/a/b/c');
-});
+    expect($urls)->toHaveCount(1);
+    expect($urls[0]->url)->toBe($href);
+})->with([
+    'https://example.com/a/b/c',
+    'https://example.com',
+    'https://example.com/',
+    'https://example.com/a/',
+    'https://example.com/a//b/',
+    'https://example.com/a.html?',
+    'https://user:pass@Example.com:8443/.hidden/a.../b.html?next=/../',
+    'https://example.com/%2e/%2E%2e/a',
+]);
 
 it('does not split a multibyte character when truncating long link text', function () {
     $parser = new LinkUrlParser;

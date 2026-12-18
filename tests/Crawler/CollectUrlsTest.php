@@ -113,6 +113,28 @@ it('does not let a link with user info hide the same url without user info', fun
     expect(findUrl($urls, 'https://example.com/page/child')?->status)->toBe(200);
 });
 
+it('crawls dot segment and trailing slash variants only once', function (string $firstHref, string $expectedUrl, string $expectedChild) {
+    $urls = Crawler::create('https://example.com/start')
+        ->fake([
+            'https://example.com/start' => '<a href="'.$firstHref.'">First</a><a href="https://example.com/a/b/..">Parent</a><a href="/a">Plain</a><a href="/a/">Directory</a><a href="//example.com/a/.">Current</a>',
+            $expectedUrl => '<a href="child">Child</a><a href="https://example.com/a/b/..">Parent</a><a href="/a">Plain</a><a href="/a/">Directory</a>',
+            $expectedChild => 'Child',
+        ])
+        ->ignoreRobots()
+        ->foundUrls();
+
+    expect(array_map(fn (CrawledUrl $url) => $url->url, $urls))->toEqualCanonicalizing([
+        'https://example.com/start',
+        $expectedUrl,
+        $expectedChild,
+    ]);
+    expect(findUrl($urls, $expectedUrl)?->status)->toBe(200);
+    expect(findUrl($urls, $expectedChild)?->status)->toBe(200);
+})->with([
+    'dot segment first' => ['https://example.com/a/b/..', 'https://example.com/a/', 'https://example.com/a/child'],
+    'plain path first' => ['/a', 'https://example.com/a', 'https://example.com/child'],
+]);
+
 function findUrl(array $urls, string $targetUrl): ?CrawledUrl
 {
     foreach ($urls as $url) {
