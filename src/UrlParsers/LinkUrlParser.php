@@ -375,27 +375,13 @@ class LinkUrlParser implements UrlParser
         }
 
         $path = $parsed['path'];
-        $output = [];
 
-        foreach (explode('/', $path) as $segment) {
-            if ($segment === '.') {
-                continue;
-            }
-
-            if ($segment === '..') {
-                array_pop($output);
-
-                continue;
-            }
-
-            $output[] = $segment;
+        // Older psr7 versions can lose this slash after traversal above the root.
+        if (str_ends_with($path, '/.') || str_ends_with($path, '/..')) {
+            $path .= '/';
         }
 
-        $normalizedPath = implode('/', $output);
-
-        if ($normalizedPath !== '' && $normalizedPath[0] !== '/' && ($path[0] ?? '') === '/') {
-            $normalizedPath = '/'.$normalizedPath;
-        }
+        $normalizedPath = UriResolver::removeDotSegments($path);
 
         $result = ($parsed['scheme'] ?? '').'://';
 
