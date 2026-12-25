@@ -179,3 +179,9 @@ it('does not take the text of cdata sections for elements', function (string $pr
     'byte order mark before the declaration' => ["\xEF\xBB\xBF<?xml version=\"1.0\"?>"],
     'blank line before the declaration' => ["\n<?xml version=\"1.0\"?>"],
 ]);
+
+it('extracts sitemap urls with an uppercase scheme', function () {
+    $urls = (new SitemapUrlParser)->extractUrls('<urlset><url><loc>HTTPS://example.com/page</loc></url></urlset>', 'https://example.com/sitemap.xml');
+
+    expect(array_column($urls, 'url'))->toBe(['HTTPS://example.com/page']);
+});

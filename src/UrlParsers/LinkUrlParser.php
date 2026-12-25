@@ -197,7 +197,7 @@ class LinkUrlParser implements UrlParser
             return null;
         }
 
-        if ($this->rejectNofollowLinks && str_contains($link->getNode()->getAttribute('rel'), 'nofollow')) {
+        if ($this->rejectNofollowLinks && str_contains(strtolower($link->getNode()->getAttribute('rel')), 'nofollow')) {
             return null;
         }
 
@@ -240,7 +240,7 @@ class LinkUrlParser implements UrlParser
             );
         }
 
-        if (! isset($parsed['scheme']) || ! in_array($parsed['scheme'], ['http', 'https'])) {
+        if (! isset($parsed['scheme']) || ! in_array(strtolower($parsed['scheme']), ['http', 'https'])) {
             return null;
         }
 
