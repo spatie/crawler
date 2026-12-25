@@ -49,7 +49,7 @@ class SitemapUrlParser implements UrlParser
 
             $parsed = parse_url($url);
 
-            if (! isset($parsed['scheme']) || ! in_array($parsed['scheme'], ['http', 'https'])) {
+            if (! isset($parsed['scheme']) || ! in_array(strtolower($parsed['scheme']), ['http', 'https'])) {
                 return;
             }
 

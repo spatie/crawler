@@ -66,6 +66,22 @@ it('does not mark links with other schemes as malformed', function () {
     expect($parser->extractUrls($html, 'https://example.com'))->toBeEmpty();
 });
 
+it('extracts links with an uppercase scheme', function () {
+    $urls = (new LinkUrlParser)->extractUrls('<a href="HTTPS://example.com/page">Page</a><a href="Http://example.com/other">Other</a>', 'https://example.com');
+
+    expect(array_column($urls, 'url'))->toBe(['HTTPS://example.com/page', 'Http://example.com/other']);
+});
+
+it('rejects nofollow links whatever the case of the rel attribute', function (string $rel) {
+    $html = '<a rel="'.$rel.'" href="/page">Page</a><a href="/other">Other</a>';
+
+    $urls = (new LinkUrlParser)->extractUrls($html, 'https://example.com');
+    expect(array_column($urls, 'url'))->toBe(['https://example.com/other']);
+
+    $urls = (new LinkUrlParser(rejectNofollowLinks: false))->extractUrls($html, 'https://example.com');
+    expect(array_column($urls, 'url'))->toBe(['https://example.com/page', 'https://example.com/other']);
+})->with(['nofollow', 'NOFOLLOW', 'noopener NoFollow']);
+
 it('normalizes dot segments in extracted urls', function () {
     $parser = new LinkUrlParser;
 
